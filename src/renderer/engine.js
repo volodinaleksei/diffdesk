@@ -79,6 +79,7 @@ function subDiffHtml(aStr, bStr, opts) {
 
 // ---------- детектор перемещений ----------
 // Сходство двух наборов строк: по общему мульти-множеству норм. строк (Жаккар).
+// Используется как запасная метрика для огромных блоков, где char-DP слишком дорога.
 function similarity(na, nb) {
   const ca = new Map(), cb = new Map();
   for (const s of na) ca.set(s, (ca.get(s) || 0) + 1);
@@ -87,6 +88,29 @@ function similarity(na, nb) {
   for (const [s, c] of ca) inter += Math.min(c, cb.get(s) || 0);
   const union = na.length + nb.length - inter;
   return union === 0 ? 1 : inter / union;
+}
+
+// Sim-блоки по СИМВОЛАМ: 2*LCS/(lenA+lenB) — как «similarity» у diffchecker.
+// Построчный Жаккар молчит на «перемещено с изменениями», где каждая строка
+// блока чуть поправлена (XML-атрибуты и т.п.) — совпадающих ЦЕЛИКОМ строк нет,
+// а посимвольное сходство 70-90%. Пробелы выкинуты: отступы и переносы —
+// общий «мусорный» алфавит, он раздувал бы sim и давал ложные пары на
+// коротких блоках. Кап по клеткам DP защищает от quadratic-взрыва на
+// гигантских блоках: сверху — откат на построчный Жаккар.
+function charSimilarity(textA, textB, maxCells) {
+  const a = textA.replace(/\s+/g, '');
+  const b = textB.replace(/\s+/g, '');
+  const n = a.length, m = b.length;
+  if (!n || !m) return 0;
+  if (n * m > (maxCells || 8_000_000)) return -1; // сигнализирует «не считать»
+  const dp = new Uint32Array((n + 1) * (m + 1));
+  const at = (i, j) => i * (m + 1) + j;
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[at(i, j)] = a[i] === b[j]
+        ? dp[at(i + 1, j + 1)] + 1
+        : Math.max(dp[at(i + 1, j)], dp[at(i, j + 1)]);
+  return (2 * dp[0]) / (n + m);
 }
 
 // Для блоков «только удаление» ищем похожий «только вставка» (и наоборот).
@@ -111,9 +135,14 @@ function detectMoves(a, b, blocks, rows, opts) {
   const candidates = [];
   for (const d of pureDel) {
     const na = normArr('l', d);
+    const ta = na.join('\n'); // норм. текст: ignoreCase/ignoreSpace действуют и на char-метрику
     for (const ins of pureIns) {
       const nb = normArr('r', ins);
-      const sim = similarity(na, nb);
+      // метрика: посимвольное сходство (как у diffchecker; работает когда
+      // строки изменены, но текст тот же), Жаккар — фолбэк для giant-блоков
+      let sim = charSimilarity(ta, nb.join('\n'), o.moveSimCells);
+      if (sim < 0) sim = similarity(na, nb);
+      else sim = Math.max(sim, similarity(na, nb));
       if (sim >= threshold) candidates.push({ d, ins, sim });
     }
   }
@@ -194,7 +223,7 @@ function computeView(a, b, opts) {
   return { rows, blocks };
 }
 
-if (typeof window !== 'undefined') window.DiffEngine = { lcsWalk, subDiffHtml, computeView, detectMoves, similarity, esc };
+if (typeof window !== 'undefined') window.DiffEngine = { lcsWalk, subDiffHtml, computeView, detectMoves, similarity, charSimilarity, esc };
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { lcsWalk, subDiffHtml, computeView, detectMoves, similarity, esc };
+  module.exports = { lcsWalk, subDiffHtml, computeView, detectMoves, similarity, charSimilarity, esc };
 }

@@ -143,8 +143,9 @@ t('перемещённый блок помечен movedTo/movedFrom со simil
   assert.ok(del.movedTo, 'del-блок помечен movedTo');
   assert.ok(ins.movedFrom, 'ins-блок помечен movedFrom');
   assert.strictEqual(del.movedTo.blockId, ins.id);
-  // '<module>' и '</module>' совпадают, shortdesc различается: 2 общих из 4 уникальных
-  assert.ok(Math.abs(del.movedTo.sim - 0.5) < 1e-9, 'sim=' + del.movedTo.sim);
+  // old line-Jaccard gave exactly 0.5; character metric: '<module>' '</module>'
+  // identical, shortdesc mostly shared -> sim must stay >= 0.5
+  assert.ok(del.movedTo.sim >= 0.5, 'sim=' + del.movedTo.sim);
 });
 
 t('moved relabel: del/ins заменены на mv в html', () => {
@@ -172,6 +173,71 @@ t('detectMoves=false отключает детектор', () => {
     'с движком перемещение находится');
   assert.ok(!computeView(a, b, { detectMoves: false }).blocks.some((bl) => bl.movedTo),
     'без движка перемещений нет');
+});
+
+// ---------- регрессия: перемещение блока с ИЗМЕНЁННЫМИ строками ----------
+// Ситуация из практики (file1/file2 пользователя): XML-модуль перенесён и
+// в каждой строке поправлены атрибуты — ни одна строка не совпадает целиком,
+// построчный Жаккар молчит, посимвольная метрика находит.
+t('moved с изменёнными строками находится (char-метрика)', () => {
+  const mod = [
+    '  <module outOfLoop="false" keywords="" moduleID="WZOUT" GSLextID="WZ Output" ASLID="WZout" CyrillicID="Вывод WZ">',
+    '    <shortdesc>Преобразование входного потока данных в файлы куба WZ</shortdesc>',
+    '  </module>',
+  ];
+  const modChanged = [
+    '  <module outOfLoop="false" keywords="" moduleID="WZSRT" GSLextID="WS Sort" ASLID="WZsor" CyrillicID="Сортировка WZ">',
+    '    <shortdesc>Пересортировка данных и создание новых кубов формата WZ</shortdesc>',
+    '  </module>',
+  ];
+  const a = ['head', ...mod, 'mid1', 'mid2', 'mid3', 'tail'];
+  const b = ['head', 'mid1', 'mid2', 'mid3', ...modChanged, 'tail'];
+  const { blocks } = computeView(a, b);
+  const del = blocks.find((bl) => bl.lCount === 3 && bl.rCount === 0);
+  const ins = blocks.find((bl) => bl.rCount === 3 && bl.lCount === 0);
+  assert.ok(del && ins, 'ожидались чистые del/ins по 3 строки');
+  assert.ok(del.movedTo, 'перемещение с изменениями найдено');
+  assert.ok(del.movedTo.sim > 0.7, 'sim должен быть высоким, got ' + del.movedTo.sim);
+});
+
+t('чужие блоки по-прежнему не ложно-срабатывают по char-метрике', () => {
+  const a = ['<alpha one="1">text alpha block</alpha>',
+             '<beta two="2">second alpha line</beta>'];
+  const b = ['keep', 'zzz 999 qqq', 'yyy 888 xxx'];
+  const { blocks } = computeView(a, b);
+  for (const bl of blocks) assert.ok(!bl.movedTo && !bl.movedFrom,
+    'несходные тексты не должны сопоставляться');
+});
+
+t('производительность char-детектора: 15 del-блоков x 15 ins-блоков', () => {
+  // худший случай O(del*ins) пар char-DP: каждый del похо на каждый ins
+  const mkBlock = (k, tag) => {
+    const out = [];
+    for (let j = 0; j < 4; j++) {
+      out.push('        <module outOfLoop="false" keywords="" moduleID="' + tag + k + '_' + j +
+        '" GSLextID="WS Sort ' + j + '" CyrillicID="Сортировка данных ' + j + '">');
+      out.push('            <shortdesc>Обработка набора данных ' + j + ' перед выгрузкой в хранилище</shortdesc>');
+      out.push('        </module>');
+    }
+    return out;
+  };
+  const A = [], B = [];
+  // общий «скелет», на котором блоки не сливаются: уникальные разделители
+  for (let k = 0; k < 15; k++) {
+    A.push(...mkBlock(k, 'WS'), '    <sepL' + k + '>separate L ' + k + '</sepL>');
+    B.push('    <sepR' + k + '>separate R ' + k + '</sepR>');            // ins-блоки отдельно
+    B.push(...mkBlock(k, 'ZX').map((l) => l.replace('WS Sort', 'WS Sort v2')));
+  }
+  for (let k = 0; k < 15; k++) B.push(...mkBlock(k, 'WSX'));
+  // в B первые 15 mkBlock-ов стоят раньше, чем соответствующие del в A -> LCS даст pureDel/pureIns
+  const a = A.join('\n').split('\n'), b = B.join('\n').split('\n');
+  const t0 = Date.now();
+  const { blocks } = computeView(a, b, {});
+  const dt = Date.now() - t0;
+  const pureDel = blocks.filter((x) => x.lCount >= 2 && x.rCount === 0).length;
+  const moved = blocks.filter((bl) => bl.movedTo).length;
+  console.log('     (' + dt + 'ms, pureDel=' + pureDel + ', moved=' + moved + ')');
+  assert.ok(dt < 10000, 'слишком медленно: ' + dt + 'ms');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
