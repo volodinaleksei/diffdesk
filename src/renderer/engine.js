@@ -122,7 +122,7 @@ function charSimilarity(textA, textB, maxCells) {
 //     (общий XML-каркас), сопоставление недостоверно и выбрасывается.
 function detectMoves(a, b, blocks, rows, opts) {
   const o = opts || {};
-  const threshold = o.moveThreshold != null ? o.moveThreshold : 0.75;
+  const threshold = o.moveThreshold != null ? o.moveThreshold : 0.85;
   const margin = o.moveMargin != null ? o.moveMargin : 0.05;
   const minLines = o.moveMinLines != null ? o.moveMinLines : 2;
   const norm = makeNorm(o);

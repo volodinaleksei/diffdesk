@@ -136,9 +136,11 @@ t('перемещённый блок помечен movedTo/movedFrom со simil
   // переместили блок в конец с 1 изменённой строкой
   const b = ['head1', 'head2', 'mid1', 'mid2', 'mid3',
     '<module>', '<shortdesc>Сортировка данных</shortdesc>', '</module>', 'tail'];
-  const { blocks } = computeView(a, b, { moveMinLines: 2 });
-  const del = blocks.find((bl) => bl.lCount === 3 && bl.rCount === 0);
-  const ins = blocks.find((bl) => bl.rCount === 3 && bl.lCount === 0);
+  // old line-Jaccard gave exactly 0.5; character metric keeps it >= 0.5
+  // (порог понижен явно — дефолт 0.85 для этого fixture слишком строг)
+  const { blocks: b2 } = computeView(a, b, { moveMinLines: 2, moveThreshold: 0.5 });
+  const del = b2.find((bl) => bl.lCount === 3 && bl.rCount === 0);
+  const ins = b2.find((bl) => bl.rCount === 3 && bl.lCount === 0);
   assert.ok(del && ins, 'ожидались чистые del и ins блоки по 3 строки');
   assert.ok(del.movedTo, 'del-блок помечен movedTo');
   assert.ok(ins.movedFrom, 'ins-блок помечен movedFrom');
@@ -169,10 +171,12 @@ t('нет перемещения при низком сходстве', () => {
 t('detectMoves=false отключает детектор', () => {
   const a = ['k1', 'x1', 'x2', 'x3', 'k2', 'k3', 'k4'];
   const b = ['k1', 'k2', 'k3', 'k4', 'x1', 'X2', 'x3'];
-  assert.ok(computeView(a, b, {}).blocks.some((bl) => bl.movedTo),
+  assert.ok(computeView(a, b, { moveThreshold: 0.5 }).blocks.some((bl) => bl.movedTo),
     'с движком перемещение находится');
-  assert.ok(!computeView(a, b, { detectMoves: false }).blocks.some((bl) => bl.movedTo),
+  assert.ok(!computeView(a, b, { moveThreshold: 0.5, detectMoves: false }).blocks.some((bl) => bl.movedTo),
     'без движка перемещений нет');
+  assert.ok(!computeView(a, b, {}).blocks.some((bl) => bl.movedTo),
+    'при дефолтном строгом пороге (0.85) такая пара не помечается');
 });
 
 // ---------- регрессия: перемещение блока с ИЗМЕНЁННЫМИ строками ----------
@@ -192,7 +196,8 @@ t('moved с изменёнными строками находится (char-м�
   ];
   const a = ['head', ...mod, 'mid1', 'mid2', 'mid3', 'tail'];
   const b = ['head', 'mid1', 'mid2', 'mid3', ...modChanged, 'tail'];
-  const { blocks } = computeView(a, b);
+  // порог понижен явно: правки атрибутов дают sim ~80% (дефолт 0.85 строже)
+  const { blocks } = computeView(a, b, { moveThreshold: 0.7 });
   const del = blocks.find((bl) => bl.lCount === 3 && bl.rCount === 0);
   const ins = blocks.find((bl) => bl.rCount === 3 && bl.lCount === 0);
   assert.ok(del && ins, 'ожидались чистые del/ins по 3 строки');
