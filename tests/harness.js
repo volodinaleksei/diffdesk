@@ -1,0 +1,177 @@
+'use strict';
+// Тестовый харнесс DiffDesk. Подключается из main.js только при DIFFDESK_SHOT=1
+// (в собранном приложении каталога tests/ нет). Запуск сценариев:
+//   DIFFDESK_SHOT=1 [DIFFDESK_DEMO=1|DIFFDESK_BIG=1|DIFFDESK_NOPASTE=1|
+//                    DIFFDESK_PASTETWICE=1|DIFFDESK_NEWLINES=1] npm start
+// По завершении делает скриншот в tmp и выходит.
+const { app } = require('electron');
+const fs = require('fs/promises');
+const path = require('path');
+
+function attach(win) {
+  win.webContents.once('did-finish-load', async () => {
+    await new Promise((r) => setTimeout(r, 1500));
+    if (process.env.DIFFDESK_DEMO) {
+      const applyResult = await win.webContents.executeJavaScript(`
+        document.getElementById('left-input').value =
+          'header line one\\n<module moduleId=\\"WS Sort\\">\\n  <shortdesc>Пересортировка данных</shortdesc>\\n</module>\\nmiddle alpha\\nmiddle beta\\nmiddle gamma\\nfooter line';
+        document.getElementById('right-input').value =
+          'header line one\\nmiddle alpha\\nmiddle beta\\nmiddle gamma\\n<module moduleId=\\"WS Sort\\">\\n  <shortdesc>Пересортировка данных и кубов</shortdesc>\\n</module>\\nfooter line';
+        document.getElementById('left-input').dispatchEvent(new Event('input'));
+        document.getElementById('right-input').dispatchEvent(new Event('input'));
+        document.getElementById('left-input').blur();
+        document.getElementById('right-input').blur();
+        document.querySelector('#btn-next').click();
+        // применяем блок 0 справа налево и проверяем результат
+        (() => {
+          var btn = document.querySelector('#right-view .apply-btn[data-act="to-left"][data-block="0"]');
+          if (!btn) return 'NO_BUTTON';
+          btn.click();
+          return JSON.stringify({
+            leftVal: document.getElementById('left-input').value,
+            rightVal: document.getElementById('right-input').value,
+          });
+        })();
+      `);
+      console.log('APPLY_TEST:', applyResult);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    if (process.env.DIFFDESK_BIG) {
+      const bigResult = await win.webContents.executeJavaScript(`
+        (() => {
+          const N = 1120;
+          const mk = () => {
+            const lines = [];
+            for (let i = 0; i < N; i++) {
+              if (i % 7 === 0) lines.push('<module outOfLoop="false" moduleID="WS' + i + '" GSLextID="WS Sort' + i + '" CyrillicID="Сортировка ' + i + '">');
+              else if (i % 7 === 1) lines.push('    <shortdesc>Пересортировка данных и создание новых кубов формата WZ ' + i + '</shortdesc>');
+              else if (i % 7 === 6) lines.push('</module>');
+              else lines.push('    <step order="' + i + '">pipeline step description number ' + i + ' with some more words</step>');
+            }
+            return lines;
+          };
+          const leftLines = mk();
+          const rightLines = leftLines.slice();
+          const moved = rightLines.splice(100, 30);
+          rightLines.splice(900, 0, ...moved);
+          for (let i = 0; i < rightLines.length; i++) if (i % 10 === 3) rightLines[i] = rightLines[i] + ' <!-- v2 -->';
+          const t0 = performance.now();
+          const li = document.getElementById('left-input');
+          const ri = document.getElementById('right-input');
+          li.value = leftLines.join('\\n');
+          ri.value = rightLines.join('\\n');
+          li.dispatchEvent(new Event('input'));
+          ri.dispatchEvent(new Event('input'));
+          li.blur(); ri.blur();
+          return { left: leftLines.length, right: rightLines.length, t0 };
+        })();
+      `);
+      // подождать дебаунс (250мс) + пересчёт
+      await new Promise((r) => setTimeout(r, 1200));
+      const st = await win.webContents.executeJavaScript(`JSON.stringify({
+        counter: document.getElementById('diff-counter').textContent,
+        busy: !document.getElementById('busy-indicator').hidden,
+        status: document.getElementById('status').textContent,
+        renderedLines: document.querySelectorAll('#left-view .line').length,
+      })`);
+      console.log('BIG_TEST:', JSON.stringify({ inputLines: bigResult.left }), st);
+    }
+    if (process.env.DIFFDESK_NOPASTE) {
+      // пользователь вставил текст, НЕ убрав фокус из textarea:
+      // затем нажал «Предыдущее отличие» — должен появиться diff
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const N = 1000;
+          const A = [], B = [];
+          for (let i = 0; i < N; i++) { A.push('line ' + i + ' одинаковое содержимое файла'); B.push(i % 50 === 7 ? 'line ' + i + ' ИЗМЕНЕНО' : 'line ' + i + ' одинаковое содержимое файла'); }
+          const li = document.getElementById('left-input');
+          const ri = document.getElementById('right-input');
+          li.value = A.join('\\n'); ri.value = B.join('\\n');
+          li.dispatchEvent(new Event('input'));
+          ri.dispatchEvent(new Event('input'));
+          li.focus();   // фокус В textarea, как при реальной вставке — и не снимаем
+          return true;
+        })();
+      `);
+      await new Promise((r) => setTimeout(r, 400));       // дебаунс
+      const mid = await win.webContents.executeJavaScript(`JSON.stringify({
+        counter: document.getElementById('diff-counter').textContent,
+        diffmode: document.querySelector('#left-view').closest('.edit-wrap').classList.contains('diffmode'),
+      })`);
+      console.log('NOPASTE_TEST before-nav:', mid);
+      await win.webContents.executeJavaScript(`document.getElementById('btn-prev').click(); true;`);
+      await new Promise((r) => setTimeout(r, 900));
+      const post = await win.webContents.executeJavaScript(`JSON.stringify({
+        counter: document.getElementById('diff-counter').textContent,
+        diffmode: document.querySelector('#left-view').closest('.edit-wrap').classList.contains('diffmode'),
+        highlighted: document.querySelectorAll('.diffview .current').length,
+      })`);
+      console.log('NOPASTE_TEST after-nav:', post);
+    }
+    if (process.env.DIFFDESK_PASTETWICE) {
+      // сценарий пользователя: вставили в левое (автoblur -> diff),
+      // затем кликаем в правую панель и пробуем вставить туда
+      const st = await win.webContents.executeJavaScript(`
+        (async () => {
+          const mk = (n, tag) => Array.from({length: n}, (_, i) => tag + ' line ' + i + ' содержимое').join('\\n');
+          const li = document.getElementById('left-input');
+          const ri = document.getElementById('right-input');
+          // 1) вставка в левое через API-путь наподобие Ctrl+V: value + paste-событие
+          li.value = mk(800, 'LEFT');
+          li.dispatchEvent(new Event('input'));
+          li.dispatchEvent(new Event('paste'));   // наш paste-хэндлер сделает blur+diff
+          await new Promise(r => setTimeout(r, 300));
+          const afterLeft = { leftDiff: document.querySelector('#left-view').closest('.edit-wrap').classList.contains('diffmode') };
+          // 2) клик по правой панели (клик по diffview-заглушке) -> фокус должен перейти в textarea
+          const rv = document.getElementById('right-view').closest('.edit-wrap');
+          rv.querySelector('.diffview').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          await new Promise(r => setTimeout(r, 50));
+          const focusAfterClick = document.activeElement === ri;
+          // 3) вставка в правую
+          ri.value = mk(800, 'RIGHT');
+          ri.dispatchEvent(new Event('input'));
+          ri.dispatchEvent(new Event('paste'));
+          await new Promise(r => setTimeout(r, 300));
+          return JSON.stringify({
+            ...afterLeft, focusAfterClick,
+            activeIsRightInput: document.activeElement === ri,
+            counter: document.getElementById('diff-counter').textContent,
+            leftLen: li.value.length, rightLen: ri.value.length,
+          });
+        })()
+      `);
+      console.log('PASTETWICE_TEST:', st);
+    }
+    if (process.env.DIFFDESK_NEWLINES) {
+      const st = await win.webContents.executeJavaScript(`
+        (async () => {
+          const mk = (sep) => Array.from({length: 50}, (_, i) => 'row ' + i).join(sep);
+          const li = document.getElementById('left-input');
+          const results = {};
+          for (const [name, sep] of [['CRLF', '\\r\\n'], ['LFCR', '\\n\\r'], ['CR', '\\r']]) {
+            li.value = '';
+            li.focus();
+            const dt = new DataTransfer();
+            dt.setData('text/plain', mk(sep));
+            const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+            li.dispatchEvent(ev);
+            await new Promise(r => setTimeout(r, 100));
+            results[name] = {
+              hasCR: li.value.includes('\\r'),
+              lines: li.value.split('\\n').length,
+              blankLines: li.value.split('\\n').filter(s => s === '').length,
+            };
+          }
+          return JSON.stringify(results);
+        })()
+      `);
+      console.log('NEWLINES_TEST:', st);
+    }
+    const img = await win.webContents.capturePage();
+    await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
+    console.log('SHOT_SAVED');
+    app.quit();
+  });
+}
+
+module.exports = { attach };

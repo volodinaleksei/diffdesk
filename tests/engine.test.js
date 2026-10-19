@@ -1,0 +1,178 @@
+'use strict';
+const assert = require('assert');
+const { computeView, subDiffHtml } = require('../src/renderer/engine.js');
+
+let pass = 0, fail = 0;
+function t(name, fn) {
+  try { fn(); pass++; console.log('ok   ' + name); }
+  catch (e) { fail++; console.log('FAIL ' + name + ': ' + e.message); }
+}
+
+t('идентичные тексты — нет блоков', () => {
+  const a = ['x = 1', 'y = 2', 'z = 3'];
+  const { rows, blocks } = computeView(a, a.slice());
+  assert.strictEqual(blocks.length, 0);
+  assert.strictEqual(rows.length, 3);
+});
+
+t('изменённая строка — 1 блок, под-дифф слов', () => {
+  const a = ['alfa beta gamma'];
+  const b = ['alfa BETA2 gamma'];
+  const { blocks } = computeView(a, b);
+  assert.strictEqual(blocks.length, 1);
+  const { rows } = computeView(a, b);
+  assert.ok(rows[0].l.html.includes('<span class="del">'), 'левая подсветка удаления');
+  assert.ok(rows[0].r.html.includes('<span class="ins">'), 'правая подсветка вставки');
+});
+
+t('вставленная строка', () => {
+  const a = ['l1', 'l3'];
+  const b = ['l1', 'l2', 'l3'];
+  const { rows, blocks } = computeView(a, b);
+  assert.strictEqual(blocks.length, 1);
+  assert.strictEqual(blocks[0].lCount, 0);
+  assert.strictEqual(blocks[0].rCount, 1);
+  // строка-заглушка слева
+  assert.ok(rows.some((r) => r.phLeft));
+});
+
+t('удалённая строка', () => {
+  const a = ['l1', 'l2', 'l3'];
+  const b = ['l1', 'l3'];
+  const { blocks } = computeView(a, b);
+  assert.strictEqual(blocks.length, 1);
+  assert.strictEqual(blocks[0].lCount, 1);
+  assert.strictEqual(blocks[0].rCount, 0);
+});
+
+t('координаты блока корректны для применения', () => {
+  const a = ['a', 'b1', 'c', 'd', 'e'];
+  const b = ['a', 'b2', 'c', 'd', 'e'];
+  const { blocks } = computeView(a, b);
+  const blk = blocks[0];
+  // "принять правое в левое": a[1..1] := b[blk.rFrom..]
+  const applied = a.slice(0, blk.lFrom)
+    .concat(b.slice(blk.rFrom, blk.rFrom + blk.rCount), a.slice(blk.lFrom + blk.lCount));
+  assert.deepStrictEqual(applied, b);
+});
+
+t('несколько блоков', () => {
+  const a = ['1', '2', '3', '4', '5', '6'];
+  const b = ['1', 'X', '3', '4', 'Y', '6'];
+  const { blocks } = computeView(a, b);
+  assert.strictEqual(blocks.length, 2);
+});
+
+t('ignoreCase', () => {
+  const a = ['Hello World'];
+  const b = ['hello world'];
+  assert.strictEqual(computeView(a, b, {}).blocks.length, 1);
+  assert.strictEqual(computeView(a, b, { ignoreCase: true }).blocks.length, 0);
+});
+
+t('ignoreSpace', () => {
+  const a = ['a   b'];
+  const b = ['a b'];
+  assert.strictEqual(computeView(a, b, {}).blocks.length, 1);
+  assert.strictEqual(computeView(a, b, { ignoreSpace: true }).blocks.length, 0);
+});
+
+t('diffType char', () => {
+  const r = subDiffHtml('abc', 'axc', { diffType: 'char' });
+  assert.ok(r.l.includes('<span class="del">b</span>'));
+  assert.ok(r.r.includes('<span class="ins">x</span>'));
+});
+
+t('кириллица и HTML-экранирование', () => {
+  const a = ['<b>привет</b>'];
+  const b = ['<b>привет мир</b>'];
+  const { rows, blocks } = computeView(a, b);
+  assert.strictEqual(blocks.length, 1);
+  assert.ok(!rows[0].r.html.includes('<b>'), 'теги должны быть экранированы');
+  assert.ok(rows[0].r.html.includes('&lt;b&gt;'));
+});
+
+t('пустой текст слева', () => {
+  const { blocks } = computeView([], ['a', 'b']);
+  assert.strictEqual(blocks.length, 1);
+  assert.strictEqual(blocks[0].lCount, 0);
+  assert.strictEqual(blocks[0].rCount, 2);
+});
+
+t('производительность: 3000 строк, 10% изменено', () => {
+  const a = [], b = [];
+  for (let i = 0; i < 3000; i++) {
+    a.push('строка ' + i + ' some content here');
+    b.push(i % 10 === 0 ? 'строка ' + i + ' ИЗМЕНЕНО' : 'строка ' + i + ' some content here');
+  }
+  const t0 = Date.now();
+  const { blocks } = computeView(a, b);
+  const dt = Date.now() - t0;
+  assert.strictEqual(blocks.length, 300);
+  assert.ok(dt < 3000, 'слишком медленно: ' + dt + 'ms');
+  console.log('     (' + dt + 'ms)');
+});
+
+t('перестановка блока строк видит как del+ins одним блоком', () => {
+  const a = ['1', '2', '3', '4'];
+  const b = ['1', '3', '2', '4'];
+  const { blocks } = computeView(a, b);
+  assert.ok(blocks.length >= 1);
+  // применение "правое в левое" по каждому блоку последовательно должно дать b
+  let cur = a.slice();
+  // применяем блоки с конца, чтобы индексы не съезжали
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const blk = blocks[i];
+    cur = cur.slice(0, blk.lFrom)
+      .concat(b.slice(blk.rFrom, blk.rFrom + blk.rCount), cur.slice(blk.lFrom + blk.lCount));
+  }
+  assert.deepStrictEqual(cur, b);
+});
+
+// ---------- moved-детектор ----------
+t('перемещённый блок помечен movedTo/movedFrom со similarity', () => {
+  const moved = ['<module>', '<shortdesc>Сортировка</shortdesc>', '</module>'];
+  const a = ['head1', 'head2', ...moved, 'mid1', 'mid2', 'mid3', 'tail'];
+  // переместили блок в конец с 1 изменённой строкой
+  const b = ['head1', 'head2', 'mid1', 'mid2', 'mid3',
+    '<module>', '<shortdesc>Сортировка данных</shortdesc>', '</module>', 'tail'];
+  const { blocks } = computeView(a, b, { moveMinLines: 2 });
+  const del = blocks.find((bl) => bl.lCount === 3 && bl.rCount === 0);
+  const ins = blocks.find((bl) => bl.rCount === 3 && bl.lCount === 0);
+  assert.ok(del && ins, 'ожидались чистые del и ins блоки по 3 строки');
+  assert.ok(del.movedTo, 'del-блок помечен movedTo');
+  assert.ok(ins.movedFrom, 'ins-блок помечен movedFrom');
+  assert.strictEqual(del.movedTo.blockId, ins.id);
+  // '<module>' и '</module>' совпадают, shortdesc различается: 2 общих из 4 уникальных
+  assert.ok(Math.abs(del.movedTo.sim - 0.5) < 1e-9, 'sim=' + del.movedTo.sim);
+});
+
+t('moved relabel: del/ins заменены на mv в html', () => {
+  const moved = ['x1', 'x2'];
+  const a = ['a', ...moved, 'b', 'c', 'd'];
+  const b = ['a', 'b', 'c', 'd', 'x1', 'x2'];
+  const { rows } = computeView(a, b, { moveMinLines: 2, moveThreshold: 0.4 });
+  const mvRows = rows.filter((r) => r.l && r.l.html.includes('class="mv"'));
+  assert.ok(mvRows.length >= 2, 'строки del-блока перекрашены в mv');
+});
+
+t('нет перемещения при низком сходстве', () => {
+  const a = ['q1', 'q2', 'keep', 'the-rest'];
+  const b = ['keep', 'the-rest', 'zz1', 'zz2'];
+  const { blocks } = computeView(a, b, { moveMinLines: 2, moveThreshold: 0.5 });
+  for (const bl of blocks) {
+    assert.ok(!bl.movedTo && !bl.movedFrom, 'ложное срабатывание moved');
+  }
+});
+
+t('detectMoves=false отключает детектор', () => {
+  const a = ['k1', 'x1', 'x2', 'x3', 'k2', 'k3', 'k4'];
+  const b = ['k1', 'k2', 'k3', 'k4', 'x1', 'X2', 'x3'];
+  assert.ok(computeView(a, b, {}).blocks.some((bl) => bl.movedTo),
+    'с движком перемещение находится');
+  assert.ok(!computeView(a, b, { detectMoves: false }).blocks.some((bl) => bl.movedTo),
+    'без движка перемещений нет');
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

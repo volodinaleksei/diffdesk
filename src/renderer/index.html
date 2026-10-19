@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+<title>DiffDesk</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">DiffDesk</div>
+  <button id="btn-swapsides" title="Поменять панели местами">&#8646;</button>
+  <select id="diff-type" title="Тип сравнения">
+    <option value="word">Слово</option>
+    <option value="line">Строка</option>
+    <option value="char">Символ</option>
+  </select>
+  <label class="opt"><input type="checkbox" id="opt-ignore-case"> игнорировать регистр</label>
+  <label class="opt"><input type="checkbox" id="opt-ignore-space"> игнорировать пробелы</label>
+  <span class="spacer"></span>
+  <button id="btn-prev" title="Предыдущее отличие (Alt+↑)">&#9650;</button>
+  <span id="diff-counter">0/0</span>
+  <button id="btn-next" title="Следующее отличие (Alt+↓)">&#9660;</button>
+  <span class="spacer"></span>
+  <button id="btn-accept-all-left" title="Принять левое во всё (⇒)">⇒ всё</button>
+  <button id="btn-accept-all-right" title="Принять правое во всё (⇐)">⇐ всё</button>
+  <button id="btn-swap-text" title="Перенести правый текст в левый и наоборот">&#8644;</button>
+  <button id="btn-clear">Очистить</button>
+</header>
+
+<main>
+  <section class="pane" id="pane-left">
+    <div class="pane-head">
+      <span class="pane-title">Оригинал</span>
+      <span class="file-label" id="left-path"></span>
+      <button class="mini" id="left-open" title="Открыть файл (Ctrl+O)">Файл</button>
+      <button class="mini" id="left-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>
+      <button class="mini" id="left-save" title="Сохранить (Ctrl+S)">Сохранить</button>
+      <button class="mini accept-col" id="left-accept-all" title="Принять правые изменения в этот текст (⇐)">⇐ все</button>
+    </div>
+    <div class="edit-wrap">
+      <pre class="gutter" id="left-gutter"></pre>
+      <div class="diffview" id="left-view" tabindex="0"></div>
+      <textarea id="left-input" spellcheck="false" placeholder="Вставьте или наберите текст..."></textarea>
+    </div>
+  </section>
+
+  <section class="pane" id="pane-right">
+    <div class="pane-head">
+      <span class="pane-title">Изменённый</span>
+      <span class="file-label" id="right-path"></span>
+      <button class="mini" id="right-open" title="Открыть файл (Ctrl+O)">Файл</button>
+      <button class="mini" id="right-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>
+      <button class="mini" id="right-save" title="Сохранить (Ctrl+S)">Сохранить</button>
+      <button class="mini accept-col" id="right-accept-all" title="Принять левые изменения в этот текст (⇒)">⇒ все</button>
+    </div>
+    <div class="edit-wrap">
+      <pre class="gutter" id="right-gutter"></pre>
+      <div class="diffview" id="right-view" tabindex="0"></div>
+      <textarea id="right-input" spellcheck="false" placeholder="Вставьте или наберите другой текст..."></textarea>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span id="status">Готово</span>
+  <span id="busy-indicator" hidden>
+    <span class="spinner"></span><span class="busy-text">Сравнение…</span>
+  </span>
+  <span class="spacer"></span>
+  <span class="legend"><i class="lg lg-del"></i> удалено/изменено (слева)</span>
+  <span class="legend"><i class="lg lg-ins"></i> добавлено/изменено (справа)</span>
+  <span class="legend"><i class="lg lg-mod"></i> изменённая строка</span>
+  <span class="legend"><i class="lg lg-mv"></i> перемещённый блок</span>
+</footer>
+
+<script src="engine.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+// DiffDesk — главный процесс Electron
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const fs = require('fs/promises');
+const path = require('path');
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 МБ
+
+// Пути, которые пользователь выбрал в диалогах этого окна. Прямая запись без
+// диалога разрешена только для них — рендерер не может записать куда угодно.
+const userChosenPaths = new WeakMap(); // webContents -> Set<string>
+function chosenSetFor(webContents) {
+  let s = userChosenPaths.get(webContents);
+  if (!s) { s = new Set(); userChosenPaths.set(webContents, s); }
+  return s;
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 900,
+    minHeight: 560,
+    title: 'DiffDesk — сравнение текста',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Страховка от перехода/открытия сторонних страниц из окна приложения
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault();
+  });
+
+  // Тестовый харнесс (скриншот + сценарии по env-флагам DIFFDESK_*).
+  // Подключается ТОЛЬКО при DIFFDESK_SHOT=1; в собранном приложении
+  // (build.files = src/**) каталога tests/ нет — код недостижим.
+  if (process.env.DIFFDESK_SHOT) {
+    require('../tests/harness.js').attach(win);
+  }
+
+  win.webContents.on('console-message', (e, a, b) => {
+    // Electron >=32: (event, {level, message}); раньше: (event, level, message)
+    const details = typeof a === 'object' ? a : { level: a, message: b };
+    const lvl = details.level;
+    const isErr = lvl >= 3 || lvl === 'error';
+    if (isErr) console.log('RENDERER_ERROR:', details.message);
+  });
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+// --- Файловые операции через IPC ( renderer без прямого доступа к fs ) ---
+ipcMain.handle('file:open', async (event) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+    properties: ['openFile'],
+    filters: [
+      { name: 'Текстовые файлы', extensions: ['txt', 'md', 'json', 'yaml', 'yml', 'xml', 'html', 'css', 'js', 'ts', 'py', 'sh', 'ini', 'conf', 'log', 'csv'] },
+      { name: 'Все файлы', extensions: ['*'] },
+    ],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const filePath = r.filePaths[0];
+  // ограничение проверяем ДО чтения файла в память
+  const st = await fs.stat(filePath);
+  if (!st.isFile()) return null;
+  if (st.size > MAX_FILE_SIZE) throw new Error('Файл больше 10 МБ');
+  const buf = await fs.readFile(filePath);
+  chosenSetFor(event.sender).add(path.resolve(filePath));
+  return { path: filePath, text: buf.toString('utf8') };
+});
+
+ipcMain.handle('file:save', async (event, { filePath, text, saveAs }) => {
+  const chosen = chosenSetFor(event.sender);
+  const target0 = filePath ? path.resolve(filePath) : null;
+  // без диалога пишем только в путь, уже выбранный пользователем в этом окне
+  if (!target0 || saveAs || !chosen.has(target0)) {
+    const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      defaultPath: filePath || 'untitled.txt',
+      filters: [{ name: 'Текстовые файлы', extensions: ['txt'] }, { name: 'Все файлы', extensions: ['*'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    const target = path.resolve(r.filePath);
+    chosen.add(target);
+    await fs.writeFile(target, text, 'utf8');
+    return target;
+  }
+  await fs.writeFile(target0, text, 'utf8');
+  return target0;
+});

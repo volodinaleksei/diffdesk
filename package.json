@@ -1,0 +1,29 @@
+{
+  "name": "diffdesk",
+  "version": "0.1.0",
+  "description": "DiffDesk — текстовый diff для Windows (аналог diffchecker.com) с применением изменений прямо в интерфейсе",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/engine.test.js",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "ru.mage.diffdesk",
+    "productName": "DiffDesk",
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ]
+  },
+  "devDependencies": {
+    "electron": "^44.9.0",
+    "electron-builder": "^26.15.3"
+  }
+}

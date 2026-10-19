@@ -1,0 +1,548 @@
+'use strict';
+// ============ DiffDesk renderer ============
+// Diff-движок: LCS по строкам + пословный/посимвольный под-дифф изменённых строк.
+// Две панели: слева "Оригинал", справа "Изменённый". Отличия можно применять
+// в обе стороны кнопками прямо внутри подсветки.
+
+const $ = (id) => document.getElementById(id);
+
+const L = { input: $('left-input'),  view: $('left-view'),  gutter: $('left-gutter'),  path: $('left-path') };
+const Rt = { input: $('right-input'), view: $('right-view'), gutter: $('right-gutter'), path: $('right-path') };
+const sideEls = { left: L, right: Rt };
+
+const state = {
+  left:  { lines: [], filePath: null, dirty: false },
+  right: { lines: [], filePath: null, dirty: false },
+  files: { left: null, right: null },
+  blocks: [],      // [{ id, lFrom,lCount, rFrom,rCount }, ...] — координаты в lines[]
+  cur: -1,
+  diffType: 'word',
+  ignoreCase: false,
+  ignoreSpace: false,
+};
+
+// ---------- сборка представления (движок — в engine.js) ----------
+// esc определён в engine.js (общая область скриптов рендерера)
+
+// Порог «текст большой»: при таком числе изменённых токенок переключаемся на
+// line-режим автоматически, иначе word-поддиффы по всем блокам морозят UI.
+const BIG_CHANGED_TOKENS = 250_000;
+
+function engineOpts() {
+  return { diffType: state.diffType, ignoreCase: state.ignoreCase, ignoreSpace: state.ignoreSpace };
+}
+
+function computeView() {
+  const res = window.DiffEngine.computeView(state.left.lines, state.right.lines, engineOpts());
+  state.blocks = res.blocks;
+  return res.rows;
+}
+
+// Оценка объёма изменённого содержимого (для сообщений/отладки).
+function estimateChangedTokens(rows) {
+  let sum = 0;
+  for (const row of rows) {
+    if (row.blockId === null) continue;
+    if (row.l) sum += row.l.html.length;
+    if (row.r) sum += row.r.html.length;
+  }
+  return sum;
+}
+void estimateChangedTokens;
+
+// ---------- рендер ----------
+function render() {
+  renderWith(computeView());
+}
+
+function renderWith(rows) {
+  const lHtml = [], rHtml = [], lGut = [], rGut = [];
+  const curBlockId = (state.cur >= 0 && state.blocks[state.cur]) ? state.blocks[state.cur].id : null;
+
+  rows.forEach((row, idx) => {
+    const curCls = row.blockId !== null && row.blockId === curBlockId ? ' current' : '';
+    const bAttr = row.blockId !== null ? ` data-block="${row.blockId}"` : '';
+    const block = row.blockId !== null ? state.blocks[row.blockId] : null;
+    const badge = block ? moveBadgeHtml(block) : '';
+    // левая панель
+    if (row.l) {
+      lGut.push(row.l.n);
+      let h = row.l.html;
+      if (idxFirstRowOfBlock(rows, idx)) h += applyButtonsHtml(row.blockId);
+      // «moved from» — на своей строке
+      if (idxFirstRowOfBlock(rows, idx) && block && block.movedFrom) h += badge;
+      lHtml.push(`<span class="line${curCls}"${bAttr}>${h}</span>`);
+    } else {
+      lGut.push('');
+      // слева заглушка у блока-вставки, пришедшей из перемещения — badge «moved from»
+      const isInsMove = block && block.movedFrom && idxFirstRowOfBlock(rows, idx);
+      lHtml.push(`<span class="line ph${isInsMove ? ' has-badge' : ''}${curCls}"${bAttr}>` +
+        (isInsMove ? badge : '&nbsp;') + `</span>`);
+    }
+    // правая панель
+    if (row.r) {
+      rGut.push(row.r.n);
+      let h = row.r.html;
+      if (idxFirstRowOfBlock(rows, idx)) h += applyButtonsHtml(row.blockId);
+      if (idxFirstRowOfBlock(rows, idx) && block && block.movedFrom) h += badge;
+      rHtml.push(`<span class="line${curCls}"${bAttr}>${h}</span>`);
+    } else {
+      rGut.push('');
+      // заглушка справа: подпись «Text moved ... to line N» — как у diffchecker,
+      // поверх пустой строки удалённого блока (у del-блока справа пустота)
+      const isDelMove = block && block.movedTo && idxFirstRowOfBlock(rows, idx);
+      rHtml.push(`<span class="line ph${isDelMove ? ' has-badge' : ''}${curCls}"${bAttr}>` +
+        (isDelMove ? badge : '&nbsp;') + `</span>`);
+    }
+  });
+
+  L.view.innerHTML = lHtml.join('\n');
+  Rt.view.innerHTML = rHtml.join('\n');
+  L.gutter.textContent = lGut.join('\n') + '\n';
+  Rt.gutter.textContent = rGut.join('\n') + '\n';
+
+  updateCounter();
+  syncHeights();
+}
+
+function idxFirstRowOfBlock(rows, idx) {
+  const row = rows[idx];
+  if (row.blockId === null) return false;
+  return idx === 0 || rows[idx - 1].blockId !== row.blockId;
+}
+
+// Семантика стрелок: стрелка = КУДА перемещается содержимое.
+//  [⇒] левое → правое: принять левый вариант блока в правый текст
+//  [⇐] правое → левое: принять правый вариант блока в левый текст
+function applyButtonsHtml(blockId) {
+  return `<span class="apply-btn" data-act="to-left" data-block="${blockId}" title="← Принять правое в левое (Alt+←)">⇐</span>` +
+         `<span class="apply-btn" data-act="to-right" data-block="${blockId}" title="→ Принять левое в правое (Alt+→)">⇒</span>`;
+}
+
+// подпись «Text moved...» как у diffchecker: куда перемещён блок и % сходства
+function moveBadgeHtml(block) {
+  if (block.movedTo) {
+    const target = state.blocks[block.movedTo.blockId];
+    const line = target ? target.rFrom + 1 : '?';
+    return `<span class="move-badge" data-goto="${block.movedTo.blockId}" title="Показать, куда перемещено">Text moved with changes to line ${line} (${Math.round(block.movedTo.sim * 1000) / 10}% similarity)</span>`;
+  }
+  if (block.movedFrom) {
+    const src = state.blocks[block.movedFrom.blockId];
+    const line = src ? src.lFrom + 1 : '?';
+    return `<span class="move-badge" data-goto="${block.movedFrom.blockId}" title="Показать, откуда перемещено">Text moved here with changes from line ${line} (${Math.round(block.movedFrom.sim * 1000) / 10}% similarity)</span>`;
+  }
+  return '';
+}
+
+function syncHeights() {
+  // скролл diffview синхронизируется с gutter; автовысота textarea — в edit-режиме
+  autoGrow(L.input); autoGrow(Rt.input);
+  syncGutters();
+}
+function autoGrow(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = Math.max(ta.scrollHeight, ta.closest('.edit-wrap').clientHeight) + 'px';
+}
+function syncGutters() {
+  // gutter панели прокручивается так же, как её diffview (diff-режим)
+  L.gutter.scrollTop = L.view.scrollTop;
+  Rt.gutter.scrollTop = Rt.view.scrollTop;
+}
+// в edit-режиме скроллится .edit-wrap; номерная колонка sticky сверху не нужна —
+// синхронизируем через событие scroll обёртки
+document.querySelectorAll('.edit-wrap').forEach((wrap) => {
+  wrap.addEventListener('scroll', () => {
+    wrap.querySelector('.gutter').scrollTop = wrap.scrollTop;
+  });
+});
+
+// ---------- переключение режимов редактирование/дифф ----------
+function setMode(side, mode /* 'edit' | 'diff' */) {
+  const wrap = sideEls[side].input.closest('.edit-wrap');
+  wrap.classList.toggle('diffmode', mode === 'diff');
+}
+function anyEditing() {
+  return document.activeElement === L.input || document.activeElement === Rt.input;
+}
+
+// Дебаунс + уступка кадра: тяжёлый пересчёт не блокирует ввод/клики,
+// а индикатор занятости показывается, если пересчёт дольше ~150 мс.
+let refreshTimer = null;
+let refreshSeq = 0;
+function refreshDiffView(immediate) {
+  clearTimeout(refreshTimer);
+  const run = () => { void doRefresh(false); };
+  if (immediate) { run(); return; }
+  refreshTimer = setTimeout(run, 250);
+}
+async function doRefresh(force) {
+  const haveBoth = state.left.lines.length || state.right.lines.length;
+  if (!haveBoth || (anyEditing() && !force)) {
+    setMode('left', 'edit'); setMode('right', 'edit');
+    renderPlain();
+    // счётчик отличий должен отражать реальность даже в режиме правки:
+    // пересчитываем блоки без отрисовки diff-слоя
+    if (haveBoth && !state._counting) {
+      state._counting = true;
+      try {
+        const quick = window.DiffEngine.computeView(
+          state.left.lines, state.right.lines, { ...engineOpts(), diffType: 'line', detectMoves: false });
+        state.blocks = quick.blocks;
+        updateCounter();
+      } finally { state._counting = false; }
+    }
+    return;
+  }
+  const seq = ++refreshSeq;
+  // покажем индикатор через 150 мс, если работа затянется
+  const busyTimer = setTimeout(() => setBusy(true, 'Сравнение…'), 150);
+  try {
+    // уступить кадр: браузер успел отрисовать индиатор/ввод до блокирующей работы
+    await new Promise((r) => setTimeout(r, 0));
+    if (seq !== refreshSeq) return; // пришёл более свежий запрос
+
+    // автозащита: при огромном числе изменённых строк word/char-поддифф
+    // слишком дорог — считаем сначала построчно, прикидываем объём
+    let rows;
+    if (state.diffType !== 'line') {
+      const quick = window.DiffEngine.computeView(
+        state.left.lines, state.right.lines, { ...engineOpts(), diffType: 'line', detectMoves: false });
+      if (seq !== refreshSeq) return;
+      const changedLines = quick.blocks.reduce((s, b) => s + Math.max(b.lCount, b.rCount), 0);
+      if (changedLines > 600) {
+        state.autoLineMode = true;
+        rows = quick.rows;
+        state.blocks = quick.blocks;
+        applyRows(rows);
+        status(`Большой объём правок (${changedLines} строк) — сравнение построчно, чтобы не тормозить. Слово/символ включатся сами при уменьшении диффа.`);
+        return;
+      }
+    }
+    state.autoLineMode = false;
+    rows = computeView();
+    if (seq !== refreshSeq) return;
+    applyRows(rows);
+  } finally {
+    clearTimeout(busyTimer);
+    if (seq === refreshSeq) setBusy(false);
+  }
+}
+function applyRows(rows) {
+  setMode('left', 'diff'); setMode('right', 'diff');
+  renderWith(rows);
+}
+
+function renderPlain() {
+  // в edit-режиме textarea видна, view не нужен, но номерная колонка — да
+  const count = state.left.lines.length || 1;
+  L.gutter.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n') + '\n';
+  const rc = state.right.lines.length || 1;
+  Rt.gutter.textContent = Array.from({ length: rc }, (_, i) => i + 1).join('\n') + '\n';
+  autoGrow(L.input); autoGrow(Rt.input);
+}
+
+// ---------- применение изменений ----------
+function setLines(side, lines) {
+  state[side].lines = lines;
+  state[side].dirty = true;
+  sideEls[side].input.value = lines.join('\n');
+}
+
+function acceptBlock(blockId, dir /* 'to-left' | 'to-right' */) {
+  const blk = state.blocks[blockId];
+  if (!blk) return;
+  if (dir === 'to-left') {
+    // левый блок заменяем правым содержимым
+    const rep = state.right.lines.slice(blk.rFrom, blk.rFrom + blk.rCount);
+    const nl = state.left.lines.slice(0, blk.lFrom).concat(rep, state.left.lines.slice(blk.lFrom + blk.lCount));
+    setLines('left', nl);
+  } else {
+    const rep = state.left.lines.slice(blk.lFrom, blk.lFrom + blk.lCount);
+    const nr = state.right.lines.slice(0, blk.rFrom).concat(rep, state.right.lines.slice(blk.rFrom + blk.rCount));
+    setLines('right', nr);
+  }
+  state.cur = -1; // блоки пересчитаны — старый указатель навигации невалиден
+  status('Изменение применено');
+  refreshDiffView(true);
+}
+
+function acceptAll(dir) {
+  if (dir === 'to-left') setLines('left', state.right.lines.slice());
+  else setLines('right', state.left.lines.slice());
+  state.cur = -1;
+  status(dir === 'to-left' ? 'Правый текст принят целиком' : 'Левый текст принят целиком');
+  refreshDiffView(true);
+}
+
+function swapText() {
+  const l = state.left.lines, lf = state.files.left;
+  state.left.lines = state.right.lines; state.files.left = state.files.right;
+  state.right.lines = l; state.files.right = lf;
+  L.input.value = state.left.lines.join('\n');
+  Rt.input.value = state.right.lines.join('\n');
+  L.path.textContent = state.files.left || '';
+  Rt.path.textContent = state.files.right || '';
+  status('Тексты меняны местами');
+  refreshDiffView(true);
+}
+
+// ---------- навигация по отличиям ----------
+async function gotoDiff(delta) {
+  // если сейчас режим редактирования — сначала показать diff
+  if (!$('left-view').closest('.edit-wrap').classList.contains('diffmode')) {
+    const el = document.activeElement;
+    if (el && (el === L.input || el === Rt.input)) el.blur();
+    await doRefresh(true);
+  }
+  if (!state.blocks.length) return;
+  state.cur = (state.cur + delta + state.blocks.length) % state.blocks.length;
+  const blk = state.blocks[state.cur];
+  highlightCurrent(blk.id);
+  scrollToBlock(blk);
+  updateCounter();
+}
+function highlightCurrent(id) {
+  document.querySelectorAll('.diffview .current').forEach((e) => e.classList.remove('current'));
+  if (id == null) return;
+  document.querySelectorAll(`.diffview [data-block="${id}"]`).forEach((e) => e.classList.add('current'));
+}
+function scrollToBlock(blk) {
+  const target = Rt.view.querySelector(`[data-block="${blk.id}"]`) || L.view.querySelector(`[data-block="${blk.id}"]`);
+  if (!target) return;
+  const top = target.offsetTop - Rt.view.clientHeight / 2;
+  L.view.scrollTop = Rt.view.scrollTop = Math.max(0, top);
+  syncTextareasScroll();
+}
+function updateCounter() {
+  $('diff-counter').textContent = state.blocks.length
+    ? `${state.cur + 1}/${state.blocks.length}`
+    : '0/0';
+}
+
+// ---------- синхронный скролл textarea <-> view ----------
+function syncTextareasScroll() {
+  L.input.scrollTop = L.view.scrollTop; L.input.scrollLeft = 0;
+  Rt.input.scrollTop = Rt.view.scrollTop; Rt.input.scrollLeft = 0;
+}
+[['left', L], ['right', Rt]].forEach(([, els]) => {
+  els.view.addEventListener('scroll', () => {
+    els.input.scrollTop = els.view.scrollTop;
+    syncGutters();
+    const other = els === L ? Rt.view : L.view;
+    if (Math.abs(other.scrollTop - els.view.scrollTop) > 2) other.scrollTop = els.view.scrollTop;
+  });
+});
+
+// ---------- перевод строк ----------
+// Нормализация окончаний строк: CR, CRLF и артефакты «LF+CR» (встречаются при
+// копировании из некоторых терминалов) -> один LF. Настоящие пустые строки
+// (\n\n) сохраняются.
+function normalizeNewlines(t) {
+  return t.replace(/\r\n|\n\r|\r|\n/g, '\n');
+}
+
+// ---------- события ввода ----------
+function onInput(side) {
+  const ta = sideEls[side].input;
+  let v = ta.value;
+  const n = normalizeNewlines(v);
+  if (n !== v) {
+    // где-то затесался \r (paste мимо нашего обработчика, IME и т.п.)
+    const pos = Math.min(ta.selectionStart ?? n.length, n.length);
+    ta.value = n;
+    try { ta.setSelectionRange(pos, pos); } catch (e) { /* noop */ }
+    v = n;
+  }
+  state[side].lines = v.split('\n');
+  state[side].dirty = true;
+  curFile(side) && (curFile(side).dirty = true);
+  state.cur = -1;
+  refreshDiffView();
+}
+function curFile(side) { return state.files[side]; }
+
+L.input.addEventListener('input', () => onInput('left'));
+Rt.input.addEventListener('input', () => onInput('right'));
+// большой paste — ожидаем, что пользователь хочет увидеть diff: нормализуем
+// окончания строк сами, затем выходим из режима правки
+[['left', L], ['right', Rt]].forEach(([side, els]) => {
+  els.input.addEventListener('paste', (e) => {
+    const text = e.clipboardData && e.clipboardData.getData('text/plain');
+    if (typeof text === 'string' && text.length) {
+      e.preventDefault();
+      // insertText сохраняет нативный undo и вставку в позицию каретки
+      const ok = document.execCommand('insertText', false, normalizeNewlines(text));
+      if (!ok) { // запасной путь без execCommand
+        const start = els.input.selectionStart, end = els.input.selectionEnd;
+        els.input.value = els.input.value.slice(0, start) + normalizeNewlines(text) + els.input.value.slice(end);
+        els.input.dispatchEvent(new Event('input'));
+      }
+    }
+    setTimeout(() => {
+      const v = normalizeNewlines(els.input.value);
+      if (v !== els.input.value) els.input.value = v;
+      state[side].lines = v.split('\n');
+      state.cur = -1;
+      els.input.blur(); // уйти из режима правки: после вставки нужен diff
+      void doRefresh(true);
+    }, 0);
+  });
+});
+L.input.addEventListener('focus', () => { setMode('left', 'edit'); renderPlain(); });
+Rt.input.addEventListener('focus', () => { setMode('right', 'edit'); renderPlain(); });
+L.input.addEventListener('blur', () => setTimeout(refreshDiffView, 0));
+Rt.input.addEventListener('blur', () => setTimeout(refreshDiffView, 0));
+
+// ---------- клики по кнопкам применения в diffview ----------
+function onViewClick(e, side) {
+  const badge = e.target.closest('.move-badge');
+  if (badge) {
+    e.preventDefault();
+    const targetId = Number(badge.dataset.goto);
+    // перейти к парному блоку: подсветить и проскроллить
+    state.cur = state.blocks.findIndex((b) => b.id === targetId);
+    highlightCurrent(targetId);
+    scrollToBlock(state.blocks[targetId]);
+    updateCounter();
+    return;
+  }
+  const btn = e.target.closest('.apply-btn');
+  if (!btn) {
+    // клик по пустому месту diffview — пользователь хочет редактировать эту
+    // панель: фокус в textarea переключит её в режим правки (слушатель focus)
+    if (side && !window.getSelection().toString()) sideEls[side].input.focus();
+    return;
+  }
+  e.preventDefault();
+  acceptBlock(Number(btn.dataset.block), btn.dataset.act);
+}
+L.view.addEventListener('click', (e) => onViewClick(e, 'left'));
+Rt.view.addEventListener('click', (e) => onViewClick(e, 'right'));
+
+//---------- файлы ----------
+async function loadTextInto(side, text, filePath) {
+  setBusy(true, 'Обработка текста…');
+  try {
+    // уступить кадр, чтобы индикатор отрисовался до split/join на мегабайтах
+    await new Promise((r) => setTimeout(r, 0));
+    state.files[side] = { path: filePath, dirty: false };
+    setLines(side, normalizeNewlines(text).split('\n'));
+    sideEls[side].path.textContent = filePath || '';
+    await doRefresh();
+  } finally { setBusy(false); }
+}
+
+async function openFile(side) {
+  try {
+    const res = await window.api.openFile();
+    if (!res) return;
+    await loadTextInto(side, res.text, res.path);
+    status(`Открыт ${res.path}`);
+  } catch (err) { status('Ошибка: ' + err.message); }
+}
+async function saveFile(side, saveAs) {
+  const f = state.files[side];
+  try {
+    const target = await window.api.saveFile(f && f.path, state[side].lines.join('\n'), saveAs || !f);
+    if (!target) return;
+    state.files[side] = { path: target, dirty: false };
+    sideEls[side].path.textContent = target;
+    status(`Сохранён ${target}`);
+  } catch (err) { status('Ошибка: ' + err.message); }
+}
+
+async function pasteFromClipboard(side) {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text) return;
+    await loadTextInto(side, text, '');
+    status('Текст вставлен из буфера');
+  } catch (err) { status('Буфер недоступен: ' + err.message); }
+}
+
+// ---------- статус + индикатор работы ----------
+let statusTimer = null;
+function status(msg) {
+  $('status').textContent = msg;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { $('status').textContent = 'Готово'; }, 3000);
+}
+
+let busyCount = 0;
+let busyMsg = 'Работа…';
+function setBusy(on, msg) {
+  if (on && msg) busyMsg = msg;
+  busyCount = Math.max(0, busyCount + (on ? 1 : -1));
+  const el = $('busy-indicator');
+  if (busyCount > 0) {
+    el.querySelector('.busy-text').textContent = busyMsg;
+    el.hidden = false;
+    document.body.classList.add('busy');
+  } else {
+    el.hidden = true;
+    document.body.classList.remove('busy');
+  }
+  if (on && msg) status(msg);
+}
+
+// ---------- кнопки шапки ----------
+$('btn-next').addEventListener('click', () => gotoDiff(+1));
+$('btn-prev').addEventListener('click', () => gotoDiff(-1));
+// шапка: «⇒ всё» = принять ЛЕВОЕ во всё (to-right), «⇐ всё» = принять ПРАВОЕ во всё (to-left)
+// (id кнопок исторически названы по ЗАТИРАЕМОЙ панели — семантику задаёт сюда передаваемое направление)
+$('btn-accept-all-left').addEventListener('click', () => acceptAll('to-right'));
+$('btn-accept-all-right').addEventListener('click', () => acceptAll('to-left'));
+$('left-accept-all').addEventListener('click', () => acceptAll('to-left'));
+$('right-accept-all').addEventListener('click', () => acceptAll('to-right'));
+$('btn-swap-text').addEventListener('click', swapText);
+$('btn-clear').addEventListener('click', () => {
+  setLines('left', ['']); setLines('right', ['']);
+  state.files.left = state.files.right = null;
+  L.path.textContent = Rt.path.textContent = '';
+  refreshDiffView();
+});
+$('btn-swapsides').addEventListener('click', () => {
+  const main = document.querySelector('main');
+  const pl = $('pane-left');
+  main.insertBefore(pl, $('pane-right').nextSibling);
+});
+$('diff-type').addEventListener('change', (e) => { state.diffType = e.target.value; refreshDiffView(); });
+$('opt-ignore-case').addEventListener('change', (e) => { state.ignoreCase = e.target.checked; refreshDiffView(); });
+$('opt-ignore-space').addEventListener('change', (e) => { state.ignoreSpace = e.target.checked; refreshDiffView(); });
+
+$('left-open').addEventListener('click', () => openFile('left'));
+$('right-open').addEventListener('click', () => openFile('right'));
+$('left-save').addEventListener('click', (e) => saveFile('left', e.ctrlKey));
+$('right-save').addEventListener('click', (e) => saveFile('right', e.ctrlKey));
+$('left-paste').addEventListener('click', () => pasteFromClipboard('left'));
+$('right-paste').addEventListener('click', () => pasteFromClipboard('right'));
+
+// ---------- горячие клавиши ----------
+document.addEventListener('keydown', (e) => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  const alt = e.altKey;
+  if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); openFile(document.activeElement === Rt.input ? 'right' : 'left'); }
+  else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteFromClipboard(document.activeElement === Rt.input ? 'right' : 'left'); }
+  else if (ctrl && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveFile(document.activeElement === Rt.input ? 'right' : 'left', false); }
+  else if (alt && e.key === 'ArrowDown') { e.preventDefault(); gotoDiff(+1); }
+  else if (alt && e.key === 'ArrowUp') { e.preventDefault(); gotoDiff(-1); }
+  else if (alt && e.key === 'ArrowRight') { e.preventDefault(); if (state.cur >= 0 && state.blocks[state.cur]) acceptBlock(state.blocks[state.cur].id, 'to-right'); }
+  else if (alt && e.key === 'ArrowLeft') { e.preventDefault(); if (state.cur >= 0 && state.blocks[state.cur]) acceptBlock(state.blocks[state.cur].id, 'to-left'); }
+});
+
+// drag&drop файлов на панель
+[['left', $('pane-left')], ['right', $('pane-right')]].forEach(([side, el]) => {
+  el.addEventListener('dragover', (e) => e.preventDefault());
+  el.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const f = e.dataTransfer.files[0];
+    if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { status('Файл больше 10 МБ'); return; }
+    const text = await f.text();
+    await loadTextInto(side, text, f.path);
+    status(`Загружен ${f.name}`);
+  });
+});
+
+// ---------- старт ----------
+refreshDiffView();
