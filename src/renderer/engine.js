@@ -115,9 +115,15 @@ function charSimilarity(textA, textB, maxCells) {
 
 // Для блоков «только удаление» ищем похожий «только вставка» (и наоборот).
 // Сопоставляем жадно: сначала самые похожие пары, каждый блок используется 1 раз.
+// Двойной фильтр против «всё похоже на всё» в шаблонных файлах (XML-модули):
+//  1) порог moveThreshold (по умолчанию 0.75);
+//  2) moveMargin: у пары DEL её лучший ins должен быть минимум на margin
+//     лучше ВТОРОГО лучшего — если del одинаково похож на несколько ins
+//     (общий XML-каркас), сопоставление недостоверно и выбрасывается.
 function detectMoves(a, b, blocks, rows, opts) {
   const o = opts || {};
-  const threshold = o.moveThreshold != null ? o.moveThreshold : 0.5;
+  const threshold = o.moveThreshold != null ? o.moveThreshold : 0.75;
+  const margin = o.moveMargin != null ? o.moveMargin : 0.05;
   const minLines = o.moveMinLines != null ? o.moveMinLines : 2;
   const norm = makeNorm(o);
 
@@ -133,6 +139,8 @@ function detectMoves(a, b, blocks, rows, opts) {
   if (!pureDel.length || !pureIns.length) return;
 
   const candidates = [];
+  const bestTwo = new Map();  // d.id -> [sim1, sim2] максимумы по ins
+  const bestTwoR = new Map(); // ins.id -> [sim1, sim2] максимумы по del
   for (const d of pureDel) {
     const na = normArr('l', d);
     const ta = na.join('\n'); // норм. текст: ignoreCase/ignoreSpace действуют и на char-метрику
@@ -144,12 +152,27 @@ function detectMoves(a, b, blocks, rows, opts) {
       if (sim < 0) sim = similarity(na, nb);
       else sim = Math.max(sim, similarity(na, nb));
       if (sim >= threshold) candidates.push({ d, ins, sim });
+      const t1 = bestTwo.get(d.id) || [0, 0];
+      if (sim > t1[0]) bestTwo.set(d.id, [sim, t1[0]]);
+      else if (sim > t1[1]) bestTwo.set(d.id, [t1[0], sim]);
+      const t2 = bestTwoR.get(ins.id) || [0, 0];
+      if (sim > t2[0]) bestTwoR.set(ins.id, [sim, t2[0]]);
+      else if (sim > t2[1]) bestTwoR.set(ins.id, [t2[0], sim]);
     }
   }
-  candidates.sort((x, y) => y.sim - x.sim);
+  // «уверенная» пара: сим >= threshold И заметно лучше второго лучшего
+  // кандидата с ОБОИХ сторон (и del выбирает этот ins, и ins выбирает этот del)
+  const confident = (c) => {
+    const t1 = bestTwo.get(c.d.id) || [0, 0];
+    const t2 = bestTwoR.get(c.ins.id) || [0, 0];
+    return c.sim >= t1[0] - 1e-9 && c.sim - t1[1] >= margin &&
+           c.sim >= t2[0] - 1e-9 && c.sim - t2[1] >= margin;
+  };
+  const filtered = candidates.filter(confident);
+  filtered.sort((x, y) => y.sim - x.sim);
 
   const usedD = new Set(), usedI = new Set();
-  for (const c of candidates) {
+  for (const c of filtered) {
     if (usedD.has(c.d.id) || usedI.has(c.ins.id)) continue;
     usedD.add(c.d.id); usedI.add(c.ins.id);
     c.d.movedTo = { blockId: c.ins.id, sim: c.sim };

@@ -200,6 +200,19 @@ t('moved с изменёнными строками находится (char-м�
   assert.ok(del.movedTo.sim > 0.7, 'sim должен быть высоким, got ' + del.movedTo.sim);
 });
 
+t('неоднозначные пары (шаблонный каркас) не помечаются как перемещение', () => {
+  // del-блок одинаково похож на ДВА ins-блока (общий XML-каркас): пара
+  // недостоверна -> moved нет даже при sim > threshold
+  const frame = '  <module outOfLoop="false" keywords="" GSLextID="WS Sort" ASLextID="WZ sort" CyrillicID="Сортировка">';
+  const a = ['head', frame, '  <shortdesc>Пересортировка данных и кубов формата WZ базовый</shortdesc>', '  </module>', 'mid1', 'mid2', 'tail'];
+  const b = ['head', 'mid1', 'mid2',
+    frame, '  <shortdesc>Пересортировка данных и кубов формата WZ вариант1</shortdesc>', '  </module>',
+    frame, '  <shortdesc>Пересортировка данных и кубов формата WZ вариант2</shortdesc>', '  </module>', 'tail'];
+  const { blocks } = computeView(a, b);
+  for (const bl of blocks) assert.ok(!bl.movedTo && !bl.movedFrom,
+    'del похож на 2 ins одинаково — перемещение не заявляем');
+});
+
 t('чужие блоки по-прежнему не ложно-срабатывают по char-метрике', () => {
   const a = ['<alpha one="1">text alpha block</alpha>',
              '<beta two="2">second alpha line</beta>'];
