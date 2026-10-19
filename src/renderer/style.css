@@ -27,8 +27,17 @@ header, footer {
   padding: 6px 10px; background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex: none;
+  position: relative;
 }
 footer { border-bottom: none; border-top: 1px solid var(--border); color: var(--muted); }
+/* навигация по отличиям — ровно по центру окна, независимо от ширины
+   содержимого слева/справа (флекс-спейсеры центровали бы только при равных
+   сторонах); фон = шапка, чтобы не сливаться с кнопками при узком окне */
+.nav-group {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px;
+  background: var(--panel); padding: 0 6px;
+}
 .brand { font-weight: 600; letter-spacing: .5px; margin-right: 6px; color: var(--accent); }
 .spacer { flex: 1; }
 
