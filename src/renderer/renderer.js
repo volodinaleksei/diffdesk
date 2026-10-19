@@ -331,8 +331,9 @@ function swapText() {
   state.right.lines = l; state.files.right = lf;
   L.input.value = state.left.lines.join('\n');
   Rt.input.value = state.right.lines.join('\n');
-  L.path.textContent = state.files.left || '';
-  Rt.path.textContent = state.files.right || '';
+  // state.files[side] — объект {path, dirty}: брать .path, иначе [object Object]
+  L.path.textContent = (state.files.left && state.files.left.path) || '';
+  Rt.path.textContent = (state.files.right && state.files.right.path) || '';
   status('Тексты меняны местами');
   refreshDiffView(true);
 }

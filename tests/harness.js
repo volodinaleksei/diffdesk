@@ -183,12 +183,26 @@ function attach(win) {
           li.blur(); ri.blur();
           await new Promise(r => setTimeout(r, 600));
           const before = { l: li.value.slice(0, 5), r: ri.value.slice(0, 5) };
+          // пути через loadTextInto (object {path,dirty}) — регрессия [object Object]
+          await loadTextInto('left', 'from file X\\nx2\\nx3', 'C:\\\\temp\\\\file1.txt');
+          await loadTextInto('right', 'from file Y\\ny2\\ny3', 'C:\\\\temp\\\\file2.txt');
+          await new Promise(r => setTimeout(r, 600));
+          const pathsBefore = {
+            l: document.getElementById('left-path').textContent,
+            r: document.getElementById('right-path').textContent,
+          };
           document.getElementById('btn-swapsides').click();
           await new Promise(r => setTimeout(r, 700));
           return JSON.stringify({
-            before,
+            before, pathsBefore,
             after: { l: li.value.slice(0, 5), r: ri.value.slice(0, 5) },
-            swapped: li.value.startsWith('BBB') && ri.value.startsWith('AAA'),
+            pathsAfter: {
+              l: document.getElementById('left-path').textContent,
+              r: document.getElementById('right-path').textContent,
+            },
+            swapped: li.value.startsWith('from file Y') && ri.value.startsWith('from file X'),
+            pathsOk: document.getElementById('left-path').textContent.includes('file2')
+              && !document.getElementById('left-path').textContent.includes('Object'),
             counter: document.getElementById('diff-counter').textContent,
           });
         })()
