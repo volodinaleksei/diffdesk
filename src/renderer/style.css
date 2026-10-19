@@ -67,6 +67,16 @@ main { flex: 1; display: flex; min-height: 0; }
   border-right: 1px solid var(--border);
   overflow-y: auto; scrollbar-width: none; user-select: none;
 }
+/* одна ячейка нумерации = одна ВИЗУАЛЬНАЯ строка diff/edit-слоя; для
+   перенесённой длинной строки генерируется несколько ячеек (число только
+   в первой) — иначе scrollTop gutter и diffview разъезжаются */
+.gutter .gut-cell { height: 1.5em; line-height: 1.5; }
+#gutter-mirror {
+  position: absolute; top: 0; left: -99999px; visibility: hidden;
+  font: 13px/1.5 var(--mono);
+  white-space: pre-wrap; overflow-wrap: break-word;
+  pointer-events: none;
+}
 
 .edit-wrap { flex: 1; display: flex; min-height: 0; position: relative; overflow-y: auto; }
 #left-input, #right-input {
@@ -92,6 +102,11 @@ main { flex: 1; display: flex; min-height: 0; }
 .edit-wrap.diffmode textarea { opacity: 0; pointer-events: none; height: 0; min-height: 0; }
 .edit-wrap.diffmode { overflow-y: hidden; }
 .edit-wrap.diffmode .diffview { color: var(--fg); pointer-events: auto; overflow-y: auto; }
+/* в режиме правки diffview скрыта ЦЕЛИКОМ: у span-подсветок (.del/.ins/.mv)
+   собственные color/background, наследуемый transparent их не гасит — иначе
+   в edit-режиме красная/синяя подсветка (со «старым» scrollTop) просвечивает
+   сквозь чёрный текст textarea, и строки накладываются друг на друга */
+.edit-wrap:not(.diffmode) .diffview { visibility: hidden; }
 
 .diffview .line { display: block; min-height: 1.5em; }
 .diffview .ins  { background: var(--ins-bg); color: var(--ins-fg); border-radius: 2px; }

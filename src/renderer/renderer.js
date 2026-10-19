@@ -56,7 +56,7 @@ function render() {
 }
 
 function renderWith(rows) {
-  const lHtml = [], rHtml = [], lGut = [], rGut = [];
+  const lHtml = [], rHtml = [];
   const curBlockId = (state.cur >= 0 && state.blocks[state.cur]) ? state.blocks[state.cur].id : null;
 
   rows.forEach((row, idx) => {
@@ -66,14 +66,12 @@ function renderWith(rows) {
     const badge = block ? moveBadgeHtml(block) : '';
     // левая панель
     if (row.l) {
-      lGut.push(row.l.n);
       let h = row.l.html;
       if (idxFirstRowOfBlock(rows, idx)) h += applyButtonsHtml(row.blockId);
       // «moved from» — на своей строке
       if (idxFirstRowOfBlock(rows, idx) && block && block.movedFrom) h += badge;
       lHtml.push(`<span class="line${curCls}"${bAttr}>${h}</span>`);
     } else {
-      lGut.push('');
       // слева заглушка у блока-вставки, пришедшей из перемещения — badge «moved from»
       const isInsMove = block && block.movedFrom && idxFirstRowOfBlock(rows, idx);
       lHtml.push(`<span class="line ph${isInsMove ? ' has-badge' : ''}${curCls}"${bAttr}>` +
@@ -81,13 +79,11 @@ function renderWith(rows) {
     }
     // правая панель
     if (row.r) {
-      rGut.push(row.r.n);
       let h = row.r.html;
       if (idxFirstRowOfBlock(rows, idx)) h += applyButtonsHtml(row.blockId);
       if (idxFirstRowOfBlock(rows, idx) && block && block.movedFrom) h += badge;
       rHtml.push(`<span class="line${curCls}"${bAttr}>${h}</span>`);
     } else {
-      rGut.push('');
       // заглушка справа: подпись «Text moved ... to line N» — как у diffchecker,
       // поверх пустой строки удалённого блока (у del-блока справа пустота)
       const isDelMove = block && block.movedTo && idxFirstRowOfBlock(rows, idx);
@@ -96,13 +92,41 @@ function renderWith(rows) {
     }
   });
 
-  L.view.innerHTML = lHtml.join('\n');
-  Rt.view.innerHTML = rHtml.join('\n');
-  L.gutter.textContent = lGut.join('\n') + '\n';
-  Rt.gutter.textContent = rGut.join('\n') + '\n';
+  // join БЕЗ '\n': .line — display:block, а голые переводы между ними в
+  // white-space:pre-wrap рождают фантомные пустые строки, из-за чего
+  // scrollHeight diffview больше реальной суммы строк и синхронизация
+  // scrollTop с gutter/textarea разъезжается (текст «накладывается»)
+  L.view.innerHTML = lHtml.join('');
+  Rt.view.innerHTML = rHtml.join('');
+  updateGutterLayout(rows);
 
   updateCounter();
   syncHeights();
+}
+
+// Номера строк в gutter должны совпадать с РЕАЛЬНОЙ раскладкой diff-слоя:
+// длинная строка, перенесённая на N визуальных, занимает и N строк нумерации
+// (число — на первой, ниже — пустые). Иначе scrollHeight gutter меньше
+// scrollHeight diffview, синхронизация scrollTop уезжает и нумерация
+// накладывается на текст. Измеряем сразу после innerHTML — forced reflow
+// одиночный (все чтения до записи).
+const LINE_H = 19.5; // 13px * 1.5 — как в style.css (.diffview/.gutter)
+function updateGutterLayout(rows) {
+  const lh = parseFloat(getComputedStyle(L.view).lineHeight) || LINE_H;
+  const build = (viewEl, sideOfRow) => {
+    const cells = viewEl.children;
+    const g = [];
+    rows.forEach((row, i) => {
+      const el = cells[i];
+      const n = el ? Math.max(1, Math.round(el.offsetHeight / lh)) : 1;
+      const s = sideOfRow(row);
+      g.push('<div class="gut-cell">' + (s || '') + '</div>');
+      for (let k = 1; k < n; k++) g.push('<div class="gut-cell"></div>');
+    });
+    return g.join('');
+  };
+  L.gutter.innerHTML = build(L.view, (r) => (r.l ? r.l.n : ''));
+  Rt.gutter.innerHTML = build(Rt.view, (r) => (r.r ? r.r.n : ''));
 }
 
 function idxFirstRowOfBlock(rows, idx) {
@@ -233,12 +257,39 @@ function applyRows(rows) {
 }
 
 function renderPlain() {
-  // в edit-режиме textarea видна, view не нужен, но номерная колонка — да
-  const count = state.left.lines.length || 1;
-  L.gutter.textContent = Array.from({ length: count }, (_, i) => i + 1).join('\n') + '\n';
-  const rc = state.right.lines.length || 1;
-  Rt.gutter.textContent = Array.from({ length: rc }, (_, i) => i + 1).join('\n') + '\n';
+  // в edit-режиме textarea видна, view не нужен, но номерная колонка — да;
+  // переносы длинных строк в textarea учитываем так же, как в diff-режиме
+  L.gutter.innerHTML = plainGutterHtml(state.left.lines, L.input);
+  Rt.gutter.innerHTML = plainGutterHtml(state.right.lines, Rt.input);
   autoGrow(L.input); autoGrow(Rt.input);
+}
+
+// Номера для edit-режима: mirror-слой с теми же стилями переноса, что и
+// textarea, считает сколько визуальных строк занимает каждая логическая.
+let mirrorEl = null;
+function plainGutterHtml(lines, ta) {
+  if (!mirrorEl) {
+    mirrorEl = document.createElement('div');
+    mirrorEl.id = 'gutter-mirror';
+    mirrorEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(mirrorEl);
+  }
+  const cs = getComputedStyle(ta);
+  mirrorEl.style.font = cs.font;
+  mirrorEl.style.width = ta.clientWidth + 'px';
+  mirrorEl.style.padding = cs.padding;
+  mirrorEl.style.whiteSpace = cs.whiteSpace;
+  mirrorEl.style.overflowWrap = cs.overflowWrap;
+  const lh = parseFloat(cs.lineHeight) || LINE_H;
+  mirrorEl.innerHTML = lines.map((l) => `<div>${esc(l) || '&nbsp;'}</div>`).join('');
+  const cells = [];
+  const kids = mirrorEl.children;
+  lines.forEach((_, i) => {
+    const n = kids[i] ? Math.max(1, Math.round(kids[i].offsetHeight / lh)) : 1;
+    cells.push('<div class="gut-cell">' + (i + 1) + '</div>');
+    for (let k = 1; k < n; k++) cells.push('<div class="gut-cell"></div>');
+  });
+  return cells.join('');
 }
 
 // ---------- применение изменений ----------
@@ -392,6 +443,13 @@ L.input.addEventListener('focus', () => { setMode('left', 'edit'); renderPlain()
 Rt.input.addEventListener('focus', () => { setMode('right', 'edit'); renderPlain(); });
 L.input.addEventListener('blur', () => setTimeout(refreshDiffView, 0));
 Rt.input.addEventListener('blur', () => setTimeout(refreshDiffView, 0));
+// при ресайзе окна меняются переносы -> ячейки нумерации устарели
+window.addEventListener('resize', () => {
+  clearTimeout(window.__gutterResizeT);
+  window.__gutterResizeT = setTimeout(() => {
+    if (anyEditing()) renderPlain(); else render();
+  }, 150);
+});
 
 // ---------- клики по кнопкам применения в diffview ----------
 function onViewClick(e, side) {

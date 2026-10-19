@@ -12,7 +12,7 @@ function attach(win) {
   win.webContents.once('did-finish-load', async () => {
     await new Promise((r) => setTimeout(r, 1500));
     if (process.env.DIFFDESK_DEMO) {
-      const applyResult = await win.webContents.executeJavaScript(`
+      await win.webContents.executeJavaScript(`
         document.getElementById('left-input').value =
           'header line one\\n<module moduleId=\\"WS Sort\\">\\n  <shortdesc>Пересортировка данных</shortdesc>\\n</module>\\nmiddle alpha\\nmiddle beta\\nmiddle gamma\\nfooter line';
         document.getElementById('right-input').value =
@@ -22,10 +22,13 @@ function attach(win) {
         document.getElementById('left-input').blur();
         document.getElementById('right-input').blur();
         document.querySelector('#btn-next').click();
-        // применяем блок 0 справа налево и проверяем результат
-        (() => {
-          var btn = document.querySelector('#right-view .apply-btn[data-act="to-left"][data-block="0"]');
-          if (!btn) return 'NO_BUTTON';
+      `);
+      await new Promise((r) => setTimeout(r, 600));   // дождаться async-рендера после blur/gotoDiff
+      const applyResult = await win.webContents.executeJavaScript(`
+          // применяем блок 0 справа налево и проверяем результат
+          (() => {
+          var btn = document.querySelector('#right-view .apply-btn[data-act="to-left"][data-block="1"]');
+          if (!btn) return 'NO_BUTTON ' + JSON.stringify({btns: document.querySelectorAll('.apply-btn').length, counter: document.getElementById('diff-counter').textContent, diffmode: document.querySelector('#left-view').closest('.edit-wrap').classList.contains('diffmode')});
           btn.click();
           return JSON.stringify({
             leftVal: document.getElementById('left-input').value,
@@ -166,6 +169,59 @@ function attach(win) {
         })()
       `);
       console.log('NEWLINES_TEST:', st);
+    }
+    if (process.env.DIFFDESK_SCROLL) {
+      // баг-репорт пользователя: навигация по отличиям + прокрутка колесом ->
+      // строки накладываются. Грузим реальные файлы, идём к отличию, крутим,
+      // снимаем геометрию слоёв + скриншот.
+      const f1 = await fs.readFile(process.env.DIFFDESK_F1, 'utf8');
+      const f2 = await fs.readFile(process.env.DIFFDESK_F2, 'utf8');
+      for (const [id, text] of [['left-input', f1], ['right-input', f2]]) {
+        await win.webContents.executeJavaScript(`
+          (() => { const ta = document.getElementById(${JSON.stringify(id)});
+            ta.value = ${JSON.stringify(text)};
+            ta.dispatchEvent(new Event('input')); ta.blur(); return true; })()
+        `);
+      }
+      await new Promise((r) => setTimeout(r, 1200));       // пересчёт diff
+      // 7 переходов «следующее отличие» как у пользователя
+      for (let i = 0; i < 7; i++) {
+        await win.webContents.executeJavaScript(`document.getElementById('btn-next').click(); true;`);
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      await new Promise((r) => setTimeout(r, 400));
+      // эмуляция колеса: diffview прокручивается реальным scrollTop
+      const geo1 = await win.webContents.executeJavaScript(`
+        (() => {
+          const lv = document.getElementById('left-view'), rv = document.getElementById('right-view');
+          lv.scrollTop = 430; rv.scrollTop = 430;
+          return 'mid-scroll set';
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 300));
+      const geo = await win.webContents.executeJavaScript(`JSON.stringify((() => {
+        const q = (s) => document.querySelector(s);
+        const rect = (el) => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.height), el.scrollTop|0, el.scrollHeight|0]; };
+        const lineTops = (viewSel, n) => Array.from(document.querySelectorAll(viewSel + ' .line')).slice(14, 24).map((l, i) => [14+i, Math.round(l.getBoundingClientRect().top)]).map(x => x.join(':'));
+        return {
+          wrapL: rect(q('#left-input').closest('.edit-wrap')),
+          wrapR: rect(q('#right-input').closest('.edit-wrap')),
+          viewL: rect(q('#left-view')), viewR: rect(q('#right-view')),
+          gutL: rect(q('#left-gutter')), gutR: rect(q('#right-gutter')),
+          taL: rect(q('#left-input')), taR: rect(q('#right-input')),
+          diffmodeL: q('#left-view').closest('.edit-wrap').classList.contains('diffmode'),
+          diffmodeR: q('#right-view').closest('.edit-wrap').classList.contains('diffmode'),
+          lineTopsL: lineTops('#left-view'),
+          gutterLinesL: q('#left-gutter').textContent.split('\\n').slice(14, 24).join(','),
+        };
+      })())`);
+      console.log('SCROLL_GEO1:', geo1);
+      console.log('SCROLL_GEO:', geo);
+      const img2 = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-scroll-shot.png'), img2.toPNG());
+      console.log('SCROLL_SHOT_SAVED');
+      app.quit();
+      return;
     }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
