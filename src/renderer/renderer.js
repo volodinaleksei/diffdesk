@@ -544,5 +544,99 @@ document.addEventListener('keydown', (e) => {
   });
 });
 
+// ---------- контекстное меню панелей ----------
+// правый клик в любой области панели (редактор или diff) -> нативное меню Electron
+[['left', $('pane-left')], ['right', $('pane-right')]].forEach(([side, el]) => {
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const ta = sideEls[side].input;
+    const focusedTa = document.activeElement === ta ? ta : null;
+    const selLen = focusedTa ? focusedTa.selectionEnd - focusedTa.selectionStart
+                             : (window.getSelection() || {}).toString?.().length || 0;
+    window.api.showContextMenu({
+      side,
+      editable: !!focusedTa,
+      hasSelection: selLen > 0,
+    });
+  });
+});
+
+function menuClipboardWrite(text) {
+  if (typeof navigator.clipboard?.writeText === 'function') {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+}
+
+window.api.onMenuAction(async (action, side) => {
+  const ta = sideEls[side].input;
+  switch (action) {
+    case 'undo':
+    case 'redo': {
+      if (document.activeElement !== ta) ta.focus();
+      document.execCommand(action);   // нативный undo textarea
+      onInput(side);
+      break;
+    }
+    case 'cut':
+    case 'copy': {
+      let text = '';
+      if (document.activeElement === ta && ta.selectionEnd > ta.selectionStart) {
+        text = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+        if (action === 'cut') {
+          document.execCommand('cut'); // через нативный cut — сохраняет undo
+          onInput(side);
+        }
+      } else {
+        // без выделения: копируем/вырезаем всю панель
+        text = ta.value;
+        if (action === 'cut') {
+          ta.focus();
+          ta.select();
+          document.execCommand('cut');
+          onInput(side);
+        }
+      }
+      menuClipboardWrite(text);
+      status(action === 'cut' ? 'Вырезано в буфер' : 'Скопировано в буфер');
+      break;
+    }
+    case 'paste': {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text) return;
+        ta.focus(); // переключит панель в режим редактирования
+        const ok = document.execCommand('insertText', false, normalizeNewlines(text));
+        if (!ok) {
+          ta.value = normalizeNewlines(ta.value + text);
+          onInput(side);
+        }
+        // input мог не сработать через execCommand в unfocused-состоянии — обновим явно
+        state[side].lines = normalizeNewlines(ta.value).split('\n');
+        state.cur = -1;
+        refreshDiffView();
+      } catch (err) { status('Буфер недоступен: ' + err.message); }
+      break;
+    }
+    case 'select-all': {
+      ta.focus();
+      ta.select();
+      status('Текст выделен');
+      break;
+    }
+    case 'open': await openFile(side); break;
+    case 'save': await saveFile(side, false); break;
+    case 'save-as': await saveFile(side, true); break;
+    case 'clear': {
+      setLines(side, ['']);
+      state.files[side] = null;
+      sideEls[side].path.textContent = '';
+      state.cur = -1;
+      refreshDiffView();
+      status(side === 'left' ? 'Левая панель очищена' : 'Правая панель очищена');
+      break;
+    }
+  }
+});
+
 // ---------- старт ----------
 refreshDiffView();

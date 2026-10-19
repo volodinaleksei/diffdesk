@@ -1,5 +1,5 @@
 // DiffDesk — главный процесс Electron
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
 const fs = require('fs/promises');
 const path = require('path');
 
@@ -59,6 +59,39 @@ app.whenReady().then(() => {
   });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+// Контекстное меню панелей: рендерер вызывает при right-click внутри панели,
+// передавая { side, editable, hasSelection }. Пункты — кастомные действия через
+// IPC (role'ы Electron схватили бы обе панели/весь документ, вместо нужной одной).
+// Вызов возможен только после правого клика внутри наших панелей — намеренное
+// упрощение вместо переноса всей разметки меню в main.
+ipcMain.handle('ui:context-menu', async (event, opts) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const o = opts || {};
+  if (o.side !== 'left' && o.side !== 'right') return; // только из наших панелей
+  const sender = event.sender;
+  const item = (label, action, enabled) => ({
+    label, enabled: enabled !== false,
+    click: () => sender.send('menu:' + action, o.side),
+  });
+  const canEdit = !!o.editable;
+  const template = [
+    item('Отменить', 'undo', canEdit),
+    item('Повторить', 'redo', canEdit),
+    { type: 'separator' },
+    item('Вырезать', 'cut', canEdit && o.hasSelection),
+    item('Копировать', 'copy'), // без выделения — копируется вся панель
+    item('Вставить', 'paste'),
+    item('Выделить всё', 'select-all'),
+    { type: 'separator' },
+    item('Открыть файл в эту панель…', 'open'),
+    item('Сохранить…', 'save'),
+    item('Сохранить как…', 'save-as'),
+    { type: 'separator' },
+    item('Очистить эту панель', 'clear'),
+  ];
+  Menu.buildFromTemplate(template).popup({ window: win });
+});
 
 // --- Файловые операции через IPC ( renderer без прямого доступа к fs ) ---
 ipcMain.handle('file:open', async (event) => {
