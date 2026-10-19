@@ -170,6 +170,31 @@ function attach(win) {
       `);
       console.log('NEWLINES_TEST:', st);
     }
+    if (process.env.DIFFDESK_SWAPLAYOUT) {
+      // кнопка «Поменять панели местами» (btn-swapsides): должна менять
+      // содержимое панелей (тексты+пути+дифф), DOM остаётся на местах
+      const st = await win.webContents.executeJavaScript(`
+        (async () => {
+          const mk = (n, t) => Array.from({length: n}, (_, i) => t + ' line ' + i).join('\\n');
+          const li = document.getElementById('left-input');
+          const ri = document.getElementById('right-input');
+          li.value = mk(5, 'AAA'); li.dispatchEvent(new Event('input'));
+          ri.value = mk(5, 'BBB'); ri.dispatchEvent(new Event('input'));
+          li.blur(); ri.blur();
+          await new Promise(r => setTimeout(r, 600));
+          const before = { l: li.value.slice(0, 5), r: ri.value.slice(0, 5) };
+          document.getElementById('btn-swapsides').click();
+          await new Promise(r => setTimeout(r, 700));
+          return JSON.stringify({
+            before,
+            after: { l: li.value.slice(0, 5), r: ri.value.slice(0, 5) },
+            swapped: li.value.startsWith('BBB') && ri.value.startsWith('AAA'),
+            counter: document.getElementById('diff-counter').textContent,
+          });
+        })()
+      `);
+      console.log('SWAPLAYOUT_TEST:', st);
+    }
     if (process.env.DIFFDESK_SCROLL) {
       // баг-репорт пользователя: навигация по отличиям + прокрутка колесом ->
       // строки накладываются. Грузим реальные файлы, идём к отличию, крутим,

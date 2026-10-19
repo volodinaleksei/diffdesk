@@ -560,9 +560,11 @@ $('btn-clear').addEventListener('click', () => {
   refreshDiffView();
 });
 $('btn-swapsides').addEventListener('click', () => {
-  const main = document.querySelector('main');
-  const pl = $('pane-left');
-  main.insertBefore(pl, $('pane-right').nextSibling);
+  // поменять панели местами = поменять СОДЕРЖИМОЕ (swapText: тексты, пути,
+  // dirty, diff), а DOM оставить на местах — вставить pane-left после
+  // pane-right средствами insertBefore(this===nextSibling) невозможно, а
+  // перестановка узлов ломает привязку id->сторона (L/Rt, контекстное меню)
+  swapText();
 });
 $('diff-type').addEventListener('change', (e) => { state.diffType = e.target.value; refreshDiffView(); });
 $('opt-ignore-case').addEventListener('change', (e) => { state.ignoreCase = e.target.checked; refreshDiffView(); });
