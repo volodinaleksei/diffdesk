@@ -170,6 +170,46 @@ function attach(win) {
       `);
       console.log('NEWLINES_TEST:', st);
     }
+    if (process.env.DIFFDESK_UNDO) {
+      // Ctrl+Z / Ctrl+Y: печать пачкой -> принять блок -> undo x2 -> redo
+      const st = await win.webContents.executeJavaScript(`
+        (async () => {
+          const li = document.getElementById('left-input');
+          const ri = document.getElementById('right-input');
+          const res = {};
+          // 1) напечатали в левую (3 ввода подряд = один шаг истории)
+          li.focus();
+          li.value = 'aa\\nbb'; li.dispatchEvent(new Event('input'));
+          li.value = 'aa\\nbb\\ncc'; li.dispatchEvent(new Event('input'));
+          li.value = 'aa\\nbb\\ncc\\ndd'; li.dispatchEvent(new Event('input'));
+          await new Promise(r => setTimeout(r, 50));
+          res.histLenAfterTyping = hist.stack.length;  // 1 снимок печати поверх init
+          li.blur(); ri.blur();
+          // 2) правая: другой текст -> diff; применяем блок то-left (правое в левое)
+          ri.value = 'aa\\nBX\\ncc\\ndd\\nextra'; ri.dispatchEvent(new Event('input')); ri.blur();
+          await new Promise(r => setTimeout(r, 600));
+          document.getElementById('btn-next').click();
+          await new Promise(r => setTimeout(r, 300));
+          const btn = document.querySelector('#left-view .apply-btn[data-act="to-left"][data-block="0"]')
+                   || document.querySelector('.apply-btn[data-act="to-left"][data-block="0"]');
+          if (!btn) return JSON.stringify({ error: 'NO_BUTTON' });
+          const beforeApply = li.value;
+          const histBeforeApply = hist.stack.length;
+          btn.click();
+          await new Promise(r => setTimeout(r, 400));
+          res.appliedChanged = li.value !== beforeApply;
+          // 3) undo -> левая вернулась к до применения? (undo откатывает на снимок до acceptBlock,
+          //    но acceptAll/печать правого... печата правой была до применения — undo1 = до правого текста?
+          //    последовательность step'ов: init, печать-лево, печать-право, acceptBlock)
+          appUndo(); res.afterUndo1L = li.value.replace(/\\n/g, '|'); res.pos1 = hist.pos;
+          appUndo(); res.afterUndo2L = li.value.replace(/\\n/g, '|'); res.pos2 = hist.pos;
+          appRedo(); res.afterRedoL = li.value.replace(/\\n/g, '|'); res.pos3 = hist.pos;
+          res.histLen = hist.stack.length;
+          return JSON.stringify(res);
+        })()
+      `);
+      console.log('UNDO_TEST:', st);
+    }
     if (process.env.DIFFDESK_SWAPLAYOUT) {
       // кнопка «Поменять панели местами» (btn-swapsides): должна менять
       // содержимое панелей (тексты+пути+дифф), DOM остаётся на местах

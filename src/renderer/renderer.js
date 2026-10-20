@@ -292,6 +292,73 @@ function plainGutterHtml(lines, ta) {
   return cells.join('');
 }
 
+// ---------- история изменений (Ctrl+Z / Ctrl+Y) ----------
+// Инвариант: hist.stack[hist.pos] ВСЕГДА равен текущему состоянию. Каждое
+// дискретное действие (применить блок, принять все, свап, очистить, открыть
+// файл, вставить из меню) = histApply: отбрасываем redo-ветку, выполняем
+// изменение, пушим новый снимок. Печата = histType: серия изменений ОДНОЙ
+// панели в пределах 3с схлопывается в один шаг (обновляем верхушку стека).
+// Нативный undo textarea не используется: присваивание .value его обнуляет,
+// и после применения блока отменять было бы нечего.
+const HIST_MAX = 100;
+const hist = { stack: [], pos: -1, lastTypeSide: null, lastTypeT: 0 };
+
+function snapshot() {
+  return {
+    left:  { lines: state.left.lines.slice(),  file: state.files.left  ? { ...state.files.left }  : null },
+    right: { lines: state.right.lines.slice(), file: state.files.right ? { ...state.files.right } : null },
+  };
+}
+function histApply(fn) {
+  hist.stack = hist.stack.slice(0, hist.pos + 1);   // новая ветка — redo сбрасывается
+  fn();
+  hist.stack.push(snapshot());
+  if (hist.stack.length > HIST_MAX) hist.stack.shift();
+  hist.pos = hist.stack.length - 1;
+  hist.lastTypeSide = null;
+}
+function histType(side, fn) {
+  const now = Date.now();
+  if (hist.lastTypeSide === side && now - hist.lastTypeT < 3000 && hist.pos >= 0) {
+    fn();
+    hist.stack[hist.pos] = snapshot();              // дозаписываем пачку печати
+  } else {
+    histApply(fn);
+    hist.lastTypeSide = side;
+    hist.lastTypeT = Date.now();
+  }
+}
+function histRestore(s) {
+  state.left.lines = s.left.lines.slice();
+  state.right.lines = s.right.lines.slice();
+  state.files.left = s.left.file ? { ...s.left.file } : null;
+  state.files.right = s.right.file ? { ...s.right.file } : null;
+  L.input.value = state.left.lines.join('\n');
+  Rt.input.value = state.right.lines.join('\n');
+  L.path.textContent = (state.files.left && state.files.left.path) || '';
+  Rt.path.textContent = (state.files.right && state.files.right.path) || '';
+  state.cur = -1;
+  refreshDiffView(true);
+}
+function canUndo() { return hist.pos > 0; }
+function canRedo() { return hist.pos >= 0 && hist.pos < hist.stack.length - 1; }
+function appUndo() {
+  if (!canUndo()) { status('Нечего отменять'); return; }
+  hist.pos--;
+  hist.lastTypeSide = null;
+  histRestore(hist.stack[hist.pos]);
+  status(`Отменено (${hist.pos + 1}/${hist.stack.length})`);
+}
+function appRedo() {
+  if (!canRedo()) { status('Нечего повторять'); return; }
+  hist.pos++;
+  hist.lastTypeSide = null;
+  histRestore(hist.stack[hist.pos]);
+  status(`Повторено (${hist.pos + 1}/${hist.stack.length})`);
+}
+hist.stack.push(snapshot());   // стартовое (пустое) состояние
+hist.pos = 0;
+
 // ---------- применение изменений ----------
 function setLines(side, lines) {
   state[side].lines = lines;
@@ -302,38 +369,45 @@ function setLines(side, lines) {
 function acceptBlock(blockId, dir /* 'to-left' | 'to-right' */) {
   const blk = state.blocks[blockId];
   if (!blk) return;
-  if (dir === 'to-left') {
-    // левый блок заменяем правым содержимым
-    const rep = state.right.lines.slice(blk.rFrom, blk.rFrom + blk.rCount);
-    const nl = state.left.lines.slice(0, blk.lFrom).concat(rep, state.left.lines.slice(blk.lFrom + blk.lCount));
-    setLines('left', nl);
-  } else {
-    const rep = state.left.lines.slice(blk.lFrom, blk.lFrom + blk.lCount);
-    const nr = state.right.lines.slice(0, blk.rFrom).concat(rep, state.right.lines.slice(blk.rFrom + blk.rCount));
-    setLines('right', nr);
-  }
+  histApply(() => {
+    if (dir === 'to-left') {
+      // левый блок заменяем правым содержимым
+      const rep = state.right.lines.slice(blk.rFrom, blk.rFrom + blk.rCount);
+      const nl = state.left.lines.slice(0, blk.lFrom).concat(rep, state.left.lines.slice(blk.lFrom + blk.lCount));
+      setLines('left', nl);
+    } else {
+      const rep = state.left.lines.slice(blk.lFrom, blk.lFrom + blk.lCount);
+      const nr = state.right.lines.slice(0, blk.rFrom).concat(rep, state.right.lines.slice(blk.rFrom + blk.rCount));
+      setLines('right', nr);
+    }
+  });
   state.cur = -1; // блоки пересчитаны — старый указатель навигации невалиден
   status('Изменение применено');
   refreshDiffView(true);
 }
 
 function acceptAll(dir) {
-  if (dir === 'to-left') setLines('left', state.right.lines.slice());
-  else setLines('right', state.left.lines.slice());
+  histApply(() => {
+    if (dir === 'to-left') setLines('left', state.right.lines.slice());
+    else setLines('right', state.left.lines.slice());
+  });
   state.cur = -1;
   status(dir === 'to-left' ? 'Правый текст принят целиком' : 'Левый текст принят целиком');
   refreshDiffView(true);
 }
 
 function swapText() {
-  const l = state.left.lines, lf = state.files.left;
-  state.left.lines = state.right.lines; state.files.left = state.files.right;
-  state.right.lines = l; state.files.right = lf;
-  L.input.value = state.left.lines.join('\n');
-  Rt.input.value = state.right.lines.join('\n');
-  // state.files[side] — объект {path, dirty}: брать .path, иначе [object Object]
-  L.path.textContent = (state.files.left && state.files.left.path) || '';
-  Rt.path.textContent = (state.files.right && state.files.right.path) || '';
+  histApply(() => {
+    const l = state.left.lines, lf = state.files.left;
+    state.left.lines = state.right.lines; state.files.left = state.files.right;
+    state.right.lines = l; state.files.right = lf;
+    L.input.value = state.left.lines.join('\n');
+    Rt.input.value = state.right.lines.join('\n');
+    // state.files[side] — объект {path, dirty}: брать .path, иначе [object Object]
+    L.path.textContent = (state.files.left && state.files.left.path) || '';
+    Rt.path.textContent = (state.files.right && state.files.right.path) || '';
+  });
+  state.cur = -1;
   status('Тексты меняны местами');
   refreshDiffView(true);
 }
@@ -395,20 +469,22 @@ function normalizeNewlines(t) {
 
 // ---------- события ввода ----------
 function onInput(side) {
-  const ta = sideEls[side].input;
-  let v = ta.value;
-  const n = normalizeNewlines(v);
-  if (n !== v) {
-    // где-то затесался \r (paste мимо нашего обработчика, IME и т.п.)
-    const pos = Math.min(ta.selectionStart ?? n.length, n.length);
-    ta.value = n;
-    try { ta.setSelectionRange(pos, pos); } catch (e) { /* noop */ }
-    v = n;
-  }
-  state[side].lines = v.split('\n');
-  state[side].dirty = true;
-  curFile(side) && (curFile(side).dirty = true);
-  state.cur = -1;
+  histType(side, () => {
+    const ta = sideEls[side].input;
+    let v = ta.value;
+    const n = normalizeNewlines(v);
+    if (n !== v) {
+      // где-то затесался \r (paste мимо нашего обработчика, IME и т.п.)
+      const pos = Math.min(ta.selectionStart ?? n.length, n.length);
+      ta.value = n;
+      try { ta.setSelectionRange(pos, pos); } catch (e) { /* noop */ }
+      v = n;
+    }
+    state[side].lines = v.split('\n');
+    state[side].dirty = true;
+    curFile(side) && (curFile(side).dirty = true);
+    state.cur = -1;
+  });
   refreshDiffView();
 }
 function curFile(side) { return state.files[side]; }
@@ -484,9 +560,11 @@ async function loadTextInto(side, text, filePath) {
   try {
     // уступить кадр, чтобы индикатор отрисовался до split/join на мегабайтах
     await new Promise((r) => setTimeout(r, 0));
-    state.files[side] = { path: filePath, dirty: false };
-    setLines(side, normalizeNewlines(text).split('\n'));
-    sideEls[side].path.textContent = filePath || '';
+    histApply(() => {
+      state.files[side] = { path: filePath, dirty: false };
+      setLines(side, normalizeNewlines(text).split('\n'));
+      sideEls[side].path.textContent = filePath || '';
+    });
     await doRefresh();
   } finally { setBusy(false); }
 }
@@ -555,9 +633,12 @@ $('left-accept-all').addEventListener('click', () => acceptAll('to-left'));
 $('right-accept-all').addEventListener('click', () => acceptAll('to-right'));
 $('btn-swap-text').addEventListener('click', swapText);
 $('btn-clear').addEventListener('click', () => {
-  setLines('left', ['']); setLines('right', ['']);
-  state.files.left = state.files.right = null;
-  L.path.textContent = Rt.path.textContent = '';
+  histApply(() => {
+    setLines('left', ['']); setLines('right', ['']);
+    state.files.left = state.files.right = null;
+    L.path.textContent = Rt.path.textContent = '';
+  });
+  state.cur = -1;
   refreshDiffView();
 });
 $('btn-swapsides').addEventListener('click', () => {
@@ -589,6 +670,8 @@ document.addEventListener('keydown', (e) => {
   else if (alt && e.key === 'ArrowUp') { e.preventDefault(); gotoDiff(-1); }
   else if (alt && e.key === 'ArrowRight') { e.preventDefault(); if (state.cur >= 0 && state.blocks[state.cur]) acceptBlock(state.blocks[state.cur].id, 'to-right'); }
   else if (alt && e.key === 'ArrowLeft') { e.preventDefault(); if (state.cur >= 0 && state.blocks[state.cur]) acceptBlock(state.blocks[state.cur].id, 'to-left'); }
+  else if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); appUndo(); }
+  else if (ctrl && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) { e.preventDefault(); appRedo(); }
 });
 
 // drag&drop файлов на панель
@@ -631,13 +714,8 @@ function menuClipboardWrite(text) {
 window.api.onMenuAction(async (action, side) => {
   const ta = sideEls[side].input;
   switch (action) {
-    case 'undo':
-    case 'redo': {
-      if (document.activeElement !== ta) ta.focus();
-      document.execCommand(action);   // нативный undo textarea
-      onInput(side);
-      break;
-    }
+    case 'undo': appUndo(); break;
+    case 'redo': appRedo(); break;
     case 'cut':
     case 'copy': {
       let text = '';
