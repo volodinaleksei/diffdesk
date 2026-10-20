@@ -302,6 +302,80 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_LOADSCROLL) {
+      // баг: при загрузке файла пользователь листает панель вниз — нумерация
+      // пропадает, прокрутка возвращается на начало. Механизм: скролл живёт
+      // в одном слое (.edit-wrap в edit-режиме, diffview в diff-режиме),
+      // а async-пересчёт diff переключает слой / перетирает innerHTML —
+      // позиция теряется. Скролл пишем напрямую (wheel-события headless
+      // не работают), слой-переключение — реальным кодом приложения.
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const mk = (n) => Array.from({length: n}, (_, i) => 'line ' + i + ' ' + 'содержимое '.repeat(6)).join('\\n');
+          return loadTextInto('left', mk(600), 'C:\\\\tmp\\\\a.txt');
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 900));
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const mk = (n) => Array.from({length: n}, (_, i) => 'line ' + i + ' ' + 'содержимое '.repeat(6)).join('\\n');
+          return loadTextInto('right', mk(600), 'C:\\\\tmp\\\\b.txt');
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 900));
+      // пользователь кликнул в левую панель (edit-режим) и отскроллил вниз
+      const s1 = await win.webContents.executeJavaScript(`
+        (() => {
+          const li = document.getElementById('left-input');
+          li.focus();                          // -> edit-режим
+          const wrap = li.closest('.edit-wrap');
+          wrap.scrollTop = 2400;               // пользователь листает вниз
+          return JSON.stringify({
+            diffmode: wrap.classList.contains('diffmode'),
+            wrap: Math.round(wrap.scrollTop),
+            gut: Math.round(document.getElementById('left-gutter').scrollTop),
+          });
+        })()
+      `);
+      console.log('LOADSCROLL editeditscroll:', s1);
+      // blur -> refreshDiffView -> переключение в diff-режим
+      await win.webContents.executeJavaScript(`document.getElementById('left-input').blur(); true;`);
+      await new Promise((r) => setTimeout(r, 700));
+      const s2 = await win.webContents.executeJavaScript(`JSON.stringify({
+        diffmode: document.querySelector('#left-view').closest('.edit-wrap').classList.contains('diffmode'),
+        vw: Math.round(document.getElementById('left-view').scrollTop),
+        wrap: Math.round(document.getElementById('left-view').closest('.edit-wrap').scrollTop),
+        gut: Math.round(document.getElementById('left-gutter').scrollTop),
+      })`);
+      console.log('LOADSCROLL afterBlur:', s2);
+      // второй путь: diff-режим, скролл вниз -> пересчёт от загрузки справа
+      await win.webContents.executeJavaScript(`document.getElementById('left-view').scrollTop = 3000; true;`);
+      await new Promise((r) => setTimeout(r, 100));
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const mk = (n) => Array.from({length: n}, (_, i) => 'line ' + i + ' ' + 'содержимое '.repeat(6) + (i % 40 === 7 ? ' X' : '')).join('\\n');
+          return loadTextInto('right', mk(600), 'C:\\\\tmp\\\\c.txt');
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 900));
+      const s3 = await win.webContents.executeJavaScript(`JSON.stringify({
+        vw: Math.round(document.getElementById('left-view').scrollTop),
+        gut: Math.round(document.getElementById('left-gutter').scrollTop),
+      })`);
+      console.log('LOADSCROLL afterReload:', s3);
+      const pass = (() => {
+        try {
+          const a = JSON.parse(s1), b = JSON.parse(s2), c = JSON.parse(s3);
+          return b.vw >= a.wrap - 5 && b.gut >= a.wrap - 5 && c.vw >= 2995 && c.gut >= 2995;
+        } catch (e) { return false; }
+      })();
+      console.log('LOADSCROLL PASS:', pass);
+      const img3 = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-loadscroll-shot.png'), img3.toPNG());
+      console.log('LOADSCROLL_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

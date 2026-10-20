@@ -56,6 +56,11 @@ function render() {
 }
 
 function renderWith(rows) {
+  // СОХРАНЯЕМ позицию прокрутки: innerHTML ниже сбрасывает scrollTop у view
+  // и gutter (содержимое на кадр пустое -> браузер клампит в 0). Без
+  // этого пользователь, листавший файл в момент пересчёта (загрузка второго
+  // файла, дебаунс после blur), «улетает» на начало, а нумерация мигает.
+  const keepL = L.view.scrollTop, keepR = Rt.view.scrollTop;
   const lHtml = [], rHtml = [];
   const curBlockId = (state.cur >= 0 && state.blocks[state.cur]) ? state.blocks[state.cur].id : null;
 
@@ -102,6 +107,11 @@ function renderWith(rows) {
 
   updateCounter();
   syncHeights();
+  // восстановить позицию ПОСЛЕ перетирания (браузер клампит к новой длине контента)
+  if (keepL) L.view.scrollTop = keepL;
+  if (keepR) Rt.view.scrollTop = keepR;
+  syncGutters();
+  syncTextareasScroll();
 }
 
 // Номера строк в gutter должны совпадать с РЕАЛЬНОЙ раскладкой diff-слоя:
@@ -164,8 +174,13 @@ function syncHeights() {
   syncGutters();
 }
 function autoGrow(ta) {
+  // в diff-режиме textarea скрыта (height:0 по CSS); инлайн-высота из
+  // autoGrow перебивала это правило и раздувала .edit-wrap — прокрутка
+  // считалась по невидимой textarea и «прыгала» при перерисовке
+  const wrap = ta.closest('.edit-wrap');
+  if (wrap.classList.contains('diffmode')) { ta.style.height = '0px'; return; }
   ta.style.height = 'auto';
-  ta.style.height = Math.max(ta.scrollHeight, ta.closest('.edit-wrap').clientHeight) + 'px';
+  ta.style.height = Math.max(ta.scrollHeight, wrap.clientHeight) + 'px';
 }
 function syncGutters() {
   // gutter панели прокручивается так же, как её diffview (diff-режим)
@@ -182,8 +197,21 @@ document.querySelectorAll('.edit-wrap').forEach((wrap) => {
 
 // ---------- переключение режимов редактирование/дифф ----------
 function setMode(side, mode /* 'edit' | 'diff' */) {
-  const wrap = sideEls[side].input.closest('.edit-wrap');
-  wrap.classList.toggle('diffmode', mode === 'diff');
+  const els = sideEls[side];
+  const wrap = els.input.closest('.edit-wrap');
+  const was = wrap.classList.contains('diffmode');
+  const is = mode === 'diff';
+  if (was === is) { return; }
+  // переносим позицию прокрутки между слоями: в edit-режиме скроллится
+  // .edit-wrap, в diff-режиме — сам diffview. Без переноса после переключения
+  // пользователь «улетает» на начало файла (нумерация при этом разъезжается).
+  const from = was ? els.view : wrap;
+  const to = is ? els.view : wrap;
+  const y = from.scrollTop;
+  wrap.classList.toggle('diffmode', is);
+  to.scrollTop = y;
+  from.scrollTop = 0;
+  els.gutter.scrollTop = y;
 }
 function anyEditing() {
   return document.activeElement === L.input || document.activeElement === Rt.input;
@@ -259,9 +287,14 @@ function applyRows(rows) {
 function renderPlain() {
   // в edit-режиме textarea видна, view не нужен, но номерная колонка — да;
   // переносы длинных строк в textarea учитываем так же, как в diff-режиме
+  const wrapL = L.input.closest('.edit-wrap');
   L.gutter.innerHTML = plainGutterHtml(state.left.lines, L.input);
   Rt.gutter.innerHTML = plainGutterHtml(state.right.lines, Rt.input);
   autoGrow(L.input); autoGrow(Rt.input);
+  // innerHTML выше сбрасывает scrollTop gutter в 0 — вернуть на позицию
+  // скролла обёртки, иначе номера «пропадают»/уезжают при перерисовке
+  L.gutter.scrollTop = wrapL.scrollTop;
+  Rt.gutter.scrollTop = Rt.input.closest('.edit-wrap').scrollTop;
 }
 
 // Номера для edit-режима: mirror-слой с теми же стилями переноса, что и
