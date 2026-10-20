@@ -376,6 +376,96 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_APPLYCLICK) {
+      // баг: открыли два файла, перенесли строку из левого в правый (⇒),
+      // кликнули в левую панель -> панели листаются НЕЗАВИСИМО, нумерация
+      // слева пропала. Дамп состояний слоёв после каждого шага.
+      const stQ = `(JSON.stringify((() => {
+        const lv = document.getElementById('left-view'), rv = document.getElementById('right-view');
+        const lw = lv.closest('.edit-wrap'), rw = rv.closest('.edit-wrap');
+        const lg = document.getElementById('left-gutter'), rg = document.getElementById('right-gutter');
+        const lit = document.getElementById('left-input'), rit = document.getElementById('right-input');
+        return {
+          lmode: lw.classList.contains('diffmode') ? 'diff' : 'edit',
+          rmode: rw.classList.contains('diffmode') ? 'diff' : 'edit',
+          lwrap: Math.round(lw.scrollTop), lview: Math.round(lv.scrollTop), lgut: Math.round(lg.scrollTop),
+          rwrap: Math.round(rw.scrollTop), rview: Math.round(rv.scrollTop), rgut: Math.round(rg.scrollTop),
+          ltaH: Math.round(lit.getBoundingClientRect().height),
+          lgScrollH: lg.scrollHeight, lvScrollH: lv.scrollHeight, lwScrollH: lw.scrollHeight,
+          lgCells: lg.querySelectorAll('.gut-cell').length, lvLines: lv.querySelectorAll('.line').length,
+          active: document.activeElement && document.activeElement.id,
+        };
+      })()))`;
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const mkA = (n) => Array.from({length: 400}, (_, i) => 'line ' + i + ' ' + 'содержимое '.repeat(5)).join('\\n');
+          const B = mkA(400).split('\\n');
+          // перенос: блок из 5 строк удалён в начале A и вставлен в конец B
+          const A = B.slice();
+          const moved = A.splice(10, 5);
+          const Br = B.slice(); Br.splice(200, 0, ...moved.map(s => s + ' (moved)'));
+          document.getElementById('left-input').value = A.join('\\n');
+          document.getElementById('right-input').value = Br.join('\\n');
+          document.getElementById('left-input').dispatchEvent(new Event('input'));
+          document.getElementById('right-input').dispatchEvent(new Event('input'));
+          document.getElementById('left-input').blur();
+          document.getElementById('right-input').blur();
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));
+      console.log('APPLYCLICK st0_loaded:', await win.webContents.executeJavaScript(stQ));
+      // перенос строки из левого в правый = принять левое => вправо
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const b = document.querySelector('#left-view .apply-btn[data-act="to-right"]');
+          if (!b) return 'NOBUTTON';
+          b.click(); return 'clicked';
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 900));
+      console.log('APPLYCLICK st1_applied:', await win.webContents.executeJavaScript(stQ));
+      // клик по левой панели в diff-режиме -> onViewClick -> input.focus() -> edit-режим
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const lv = document.getElementById('left-view');
+          lv.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          const imm = document.querySelector('#left-view').closest('.edit-wrap').classList.contains('diffmode');
+          return JSON.stringify({ immDiffmode: imm, active: document.activeElement && document.activeElement.id });
+        })()
+      `).then((r) => console.log('APPLYCLICK right_after_click:', r));
+      await new Promise((r) => setTimeout(r, 400));
+      console.log('APPLYCLICK st2_clicked:', await win.webContents.executeJavaScript(stQ));
+      // скроллим левую (её активный слой) и правую независимо
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const lw = document.getElementById('left-view').closest('.edit-wrap');
+          const rv = document.getElementById('right-view');
+          lw.scrollTop = 1500; rv.scrollTop = 2500;
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 400));
+      console.log('APPLYCLICK st3_scrolled:', await win.webContents.executeJavaScript(stQ));
+      // ещё глоток скролла левой
+      await win.webContents.executeJavaScript(`
+        (() => { document.getElementById('left-view').closest('.edit-wrap').scrollTop = 2600; return true; })()
+      `);
+      await new Promise((r) => setTimeout(r, 400));
+      const s4 = await win.webContents.executeJavaScript(stQ);
+      console.log('APPLYCLICK st4_leftmore:', s4);
+      {
+        const s = JSON.parse(s4);
+        // после клика (левая в edit-режиме) скролл левой тянет правую и обе колонки номеров
+        const ok = Math.abs(s.lwrap - s.rview) <= 2 && Math.abs(s.lwrap - s.lgut) <= 2 && Math.abs(s.lwrap - s.rgut) <= 2;
+        console.log('APPLYCLICK PASS:', ok);
+      }
+      const img4 = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-applyclick-shot.png'), img4.toPNG());
+      console.log('APPLYCLICK_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

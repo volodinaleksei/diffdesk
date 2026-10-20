@@ -108,10 +108,9 @@ function renderWith(rows) {
   updateCounter();
   syncHeights();
   // восстановить позицию ПОСЛЕ перетирания (браузер клампит к новой длине контента)
-  if (keepL) L.view.scrollTop = keepL;
-  if (keepR) Rt.view.scrollTop = keepR;
-  syncGutters();
-  syncTextareasScroll();
+  if (keepL) syncScroll(keepL);
+  else if (keepR) syncScroll(keepR);
+  else syncScroll(L.view.scrollTop || Rt.view.scrollTop);
 }
 
 // Номера строк в gutter должны совпадать с РЕАЛЬНОЙ раскладкой diff-слоя:
@@ -168,6 +167,35 @@ function moveBadgeHtml(block) {
   return '';
 }
 
+// ---------- синхронный скролл всех слоёв обеих панелей ----------
+// Слои-скролли: в edit-режиме скроллится .edit-wrap (textarea растянута на
+// всю высоту), в diff-режиме — diffview; textarea и gutter — ведомые.
+// Любой реальный скролл тянет за собой ВСЕ слои обеих панелей. Раньше
+// wrap-скролл синхронизировал только свою колонку номеров: после клика по
+// панели (edit-режим) панели листались независимо, а gutter левой панели
+// оставался на позиции скрытого diffview («пропала нумерация»).
+//
+// syncScroll НЕ вызывает scroll-хэндлеры (у textarea/gutter их нет), но
+// присваивания scrollTop невидимому неактивному слою клампятся в 0, и браузер
+// асинхронно шлёт scroll-эхо на 1-2 кадра позже синхронного флага — поэтому
+// подавление держим «по времени», а не булевым флагом.
+let suppressScrollUntil = 0;
+function syncScroll(y) {
+  const now = performance.now();
+  if (now < suppressScrollUntil) return;
+  suppressScrollUntil = now + 150;   // окно подавления scroll-эха
+  const af = document.activeElement;
+  for (const els of [L, Rt]) {
+    const wrap = els.input.closest('.edit-wrap');
+    if (Math.abs(wrap.scrollTop - y) > 1) wrap.scrollTop = y;
+    if (Math.abs(els.view.scrollTop - y) > 1) els.view.scrollTop = y;
+    if (Math.abs(els.gutter.scrollTop - y) > 1) els.gutter.scrollTop = y;
+    // сфокусированную textarea не трогаем: принудительный scrollTop у поля
+    // с активной кареткой дёргает выделение/прокрутку браузера в обход нас;
+    // в diff-режиме textarea невидима — её позицию обнулит autoGrow/setMode
+    if (af !== els.input) els.input.scrollTop = y;
+  }
+}
 function syncHeights() {
   // скролл diffview синхронизируется с gutter; автовысота textarea — в edit-режиме
   autoGrow(L.input); autoGrow(Rt.input);
@@ -183,15 +211,25 @@ function autoGrow(ta) {
   ta.style.height = Math.max(ta.scrollHeight, wrap.clientHeight) + 'px';
 }
 function syncGutters() {
-  // gutter панели прокручивается так же, как её diffview (diff-режим)
+  // колонка номеров ведёт себя по активному скроллу панели (view в diff,
+  // wrap в edit) — слои синхронны через syncScroll, берём view
   L.gutter.scrollTop = L.view.scrollTop;
   Rt.gutter.scrollTop = Rt.view.scrollTop;
 }
-// в edit-режиме скроллится .edit-wrap; номерная колонка sticky сверху не нужна —
-// синхронизируем через событие scroll обёртки
+// скролл актиВНОГО слоя (wrap в edit-режиме, view в diff-режиме) — общая
+// синхронизация. События от неактивного слоя игнорируем: при clamping
+// (overflow:hidden выключает скролл у слоя) браузер шлёт асинхронный
+// scroll с 0 ПОСЛЕ переключения режима — он растаскивал бы все панели наверх.
 document.querySelectorAll('.edit-wrap').forEach((wrap) => {
   wrap.addEventListener('scroll', () => {
-    wrap.querySelector('.gutter').scrollTop = wrap.scrollTop;
+    if (wrap.classList.contains('diffmode')) return;   // неактивный слой: clamping-артефакт
+    syncScroll(wrap.scrollTop);
+  });
+});
+[['left', L], ['right', Rt]].forEach(([, els]) => {
+  els.view.addEventListener('scroll', () => {
+    if (!els.view.closest('.edit-wrap').classList.contains('diffmode')) return;
+    syncScroll(els.view.scrollTop);
   });
 });
 
@@ -208,10 +246,13 @@ function setMode(side, mode /* 'edit' | 'diff' */) {
   const from = was ? els.view : wrap;
   const to = is ? els.view : wrap;
   const y = from.scrollTop;
+  // suppress scroll-эхо от собственных присваиваний и clamping-обнуления
+  // неактивного слоя (прилетает асинхронно, на следующий кадр)
+  suppressScrollUntil = performance.now() + 150;
   wrap.classList.toggle('diffmode', is);
   to.scrollTop = y;
-  from.scrollTop = 0;
   els.gutter.scrollTop = y;
+  if (document.activeElement !== els.input) els.input.scrollTop = y;
 }
 function anyEditing() {
   return document.activeElement === L.input || document.activeElement === Rt.input;
@@ -469,28 +510,13 @@ function scrollToBlock(blk) {
   const target = Rt.view.querySelector(`[data-block="${blk.id}"]`) || L.view.querySelector(`[data-block="${blk.id}"]`);
   if (!target) return;
   const top = target.offsetTop - Rt.view.clientHeight / 2;
-  L.view.scrollTop = Rt.view.scrollTop = Math.max(0, top);
-  syncTextareasScroll();
+  syncScroll(Math.max(0, top));
 }
 function updateCounter() {
   $('diff-counter').textContent = state.blocks.length
     ? `${state.cur + 1}/${state.blocks.length}`
     : '0/0';
 }
-
-// ---------- синхронный скролл textarea <-> view ----------
-function syncTextareasScroll() {
-  L.input.scrollTop = L.view.scrollTop; L.input.scrollLeft = 0;
-  Rt.input.scrollTop = Rt.view.scrollTop; Rt.input.scrollLeft = 0;
-}
-[['left', L], ['right', Rt]].forEach(([, els]) => {
-  els.view.addEventListener('scroll', () => {
-    els.input.scrollTop = els.view.scrollTop;
-    syncGutters();
-    const other = els === L ? Rt.view : L.view;
-    if (Math.abs(other.scrollTop - els.view.scrollTop) > 2) other.scrollTop = els.view.scrollTop;
-  });
-});
 
 // ---------- перевод строк ----------
 // Нормализация окончаний строк: CR, CRLF и артефакты «LF+CR» (встречаются при
