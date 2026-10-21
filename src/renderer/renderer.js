@@ -179,22 +179,75 @@ function moveBadgeHtml(block) {
 // присваивания scrollTop невидимому неактивному слою клампятся в 0, и браузер
 // асинхронно шлёт scroll-эхо на 1-2 кадра позже синхронного флага — поэтому
 // подавление держим «по времени», а не булевым флагом.
-let suppressScrollUntil = 0;
-function syncScroll(y) {
-  const now = performance.now();
-  if (now < suppressScrollUntil) return;
-  suppressScrollUntil = now + 150;   // окно подавления scroll-эха
+// Источник истины о позиции — lastScrollY: браузер делает NATIVE сбросы
+// scrollTop (caret-scroll при фокусе textarea игнорирует preventScroll,
+// clamping при innerHTML/смене слоя), и такие сбросы не проходят через наш
+// код. Поэтому позицию держим в JS и переодеклариваем все слои на следующем
+// кадре после любого mode-switch/ререндера (reassertScroll).
+let lastScrollY = 0;
+let suppressScrollUntil = 0;   // окно подавления scroll-эха от наших записей
+function applyScrollPos(y) {
   const af = document.activeElement;
   for (const els of [L, Rt]) {
     const wrap = els.input.closest('.edit-wrap');
     if (Math.abs(wrap.scrollTop - y) > 1) wrap.scrollTop = y;
     if (Math.abs(els.view.scrollTop - y) > 1) els.view.scrollTop = y;
     if (Math.abs(els.gutter.scrollTop - y) > 1) els.gutter.scrollTop = y;
-    // сфокусированную textarea не трогаем: принудительный scrollTop у поля
-    // с активной кареткой дёргает выделение/прокрутку браузера в обход нас;
-    // в diff-режиме textarea невидима — её позицию обнулит autoGrow/setMode
-    if (af !== els.input) els.input.scrollTop = y;
+    if (af !== els.input) els.input.scrollTop = 0;
   }
+  // реальная (клампытая) позиция: берём max — короткая панель не тянет все вверх
+  let clamped = -1;
+  for (const els of [L, Rt]) {
+    const wrap = els.input.closest('.edit-wrap');
+    const real = wrap.classList.contains('diffmode') ? els.view.scrollTop : wrap.scrollTop;
+    if (real > clamped) clamped = real;
+  }
+  return clamped < 0 ? y : clamped;
+}
+function syncScroll(y) {
+  const now = performance.now();
+  if (now < suppressScrollUntil && Math.abs(y - lastScrollY) <= 2) return; // эхо
+  lastScrollY = y;
+  suppressScrollUntil = now + 80;
+  const clamped = applyScrollPos(y);
+  if (clamped !== y) syncScroll(clamped);  // подтянуть всех к доступному пределу
+}
+let lastWheelT = 0;   // момент последнего wheel: признак пользовательского скролла
+window.addEventListener('wheel', () => {
+  lastWheelT = performance.now();
+  revealGuardUntil = 0;   // пользователь взял скролл в свои руки
+}, { capture: true, passive: true });
+// reveal-guard: клик по diffview -> focus textarea с кареткой в начале файла
+// заставляет браузер асинхронно ДОКРУТИТЬ обёртку к каретке (reveal-native,
+// preventScroll игнорируется) — панель «улетает» наверх, колесо после клика
+// ничего не листает. Guard включается ТОЛЬКО на этом пути (клик-в-панель),
+// гаснет при первом wheel (пользовательский скролл) или mousedown (захват
+// скроллбара). Программные скроллы вне этого пути guard не трогает.
+let revealGuardUntil = 0;
+function guardRevealScroll(y) {
+  const now = performance.now();
+  if (now >= revealGuardUntil || now - lastWheelT <= 250) return false;
+  if (Math.abs(y - lastScrollY) <= 2) return false;   // эхо — пусть гасит suppressScrollUntil
+  applyScrollPos(lastScrollY);                        // вернуть позиции
+  return true;
+}
+document.addEventListener('mousedown', () => { revealGuardUntil = 0; }, true);
+// браузер переклампит/докручивает слои АСИНХРОННО (после layout) — вернуть
+// позиции из lastScrollY. Одиночный кадр НЕ спасает: нативный caret-scroll
+// textarea происходит в scroll-фазе_render_цикла, после rAF- и таймер-колбэков
+// нашего кадра. Тикать в render-цикле через animate+onframe (fire в idle) —
+// каждый кадр возвращаем позиции, пока браузер не устнёт их сбрасывать.
+let reassertTimer = null;
+function reassertScroll(durationMs = 500) {
+  clearTimeout(reassertTimer);
+  const t0 = performance.now();
+  const tick = () => {
+    if (performance.now() - t0 > durationMs) return;
+    suppressScrollUntil = performance.now() + 80;
+    lastScrollY = applyScrollPos(lastScrollY);
+    reassertTimer = setTimeout(tick, 16);
+  };
+  tick();
 }
 function syncHeights() {
   // скролл diffview синхронизируется с gutter; автовысота textarea — в edit-режиме
@@ -223,12 +276,14 @@ function syncGutters() {
 document.querySelectorAll('.edit-wrap').forEach((wrap) => {
   wrap.addEventListener('scroll', () => {
     if (wrap.classList.contains('diffmode')) return;   // неактивный слой: clamping-артефакт
+    if (guardRevealScroll(wrap.scrollTop)) return;
     syncScroll(wrap.scrollTop);
   });
 });
 [['left', L], ['right', Rt]].forEach(([, els]) => {
   els.view.addEventListener('scroll', () => {
     if (!els.view.closest('.edit-wrap').classList.contains('diffmode')) return;
+    if (guardRevealScroll(els.view.scrollTop)) return;
     syncScroll(els.view.scrollTop);
   });
 });
@@ -245,14 +300,20 @@ function setMode(side, mode /* 'edit' | 'diff' */) {
   // пользователь «улетает» на начало файла (нумерация при этом разъезжается).
   const from = was ? els.view : wrap;
   const to = is ? els.view : wrap;
-  const y = from.scrollTop;
-  // suppress scroll-эхо от собственных присваиваний и clamping-обнуления
-  // неактивного слоя (прилетает асинхронно, на следующий кадр)
-  suppressScrollUntil = performance.now() + 150;
+  const y = from.scrollTop || els.gutter.scrollTop || lastScrollY;
+  lastScrollY = y;
+  suppressScrollUntil = performance.now() + 150;   // suppress собственных scroll-эхо
   wrap.classList.toggle('diffmode', is);
+  // вход в edit: textarea ещё с инлайн height:0px из diff-режима — обёртка
+  // не имеет скролливаемой высоты, запись позиции клампится в 0; каретка
+  // (обычно начало файла) дополнительно докручивает панель. Поднять высоту,
+  // выставить позицию и ПЕРЕdeclareровать её на следующем кадре.
+  if (!is) autoGrow(els.input);
   to.scrollTop = y;
   els.gutter.scrollTop = y;
-  if (document.activeElement !== els.input) els.input.scrollTop = y;
+  if (document.activeElement !== els.input) els.input.scrollTop = 0;
+  reassertScroll();
+  setTimeout(reassertScroll, 60);
 }
 function anyEditing() {
   return document.activeElement === L.input || document.activeElement === Rt.input;
@@ -604,7 +665,35 @@ function onViewClick(e, side) {
   if (!btn) {
     // клик по пустому месту diffview — пользователь хочет редактировать эту
     // панель: фокус в textarea переключит её в режим правки (слушатель focus)
-    if (side && !window.getSelection().toString()) sideEls[side].input.focus();
+    if (side && !window.getSelection().toString()) {
+      const els = sideEls[side];
+      // Каретка перед focus: браузер при фокусе ДОКРУЧИВАЕТ панель к каретке
+      // (reveal-native; preventScroll не всегда спасает). Если каретка в
+      // начале файла — панель «улетает» наверх. Поставим каретку в кликнутую
+      // строку: reveal почти нулевой + каретка там, куда кликнули.
+      // Индекс строки в тексте = порядковый номер .line без .ph до него
+      // (каждая реальная строка row соответствует строке state по порядку).
+      const lineEl = e.target.closest('.line');
+      let logical = 0;
+      if (lineEl) {
+        let li = 0;
+        for (const child of els.view.children) {
+          if (child === lineEl) break;
+          if (!child.classList.contains('ph')) li++;
+        }
+        const lines = state[side].lines;
+        // приблизительный символ клика: доля строки по вертикали внутри .line
+        const rect = lineEl.getBoundingClientRect();
+        const lineText = lines[li] || '';
+        const frac = Math.min(1, Math.max(0, (e.clientY - rect.top) / Math.max(1, rect.height)));
+        logical = lines.slice(0, li).join('\n').length + (li ? 1 : 0) +
+          Math.floor(lineText.length * frac);
+      }
+      try { els.input.setSelectionRange(logical, logical); } catch {}
+      els.input.focus({ preventScroll: true });
+      // окно guard'а: до первого wheel/mousedown отбить асинхронный reveal
+      revealGuardUntil = performance.now() + 600;
+    }
     return;
   }
   e.preventDefault();

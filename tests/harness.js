@@ -466,6 +466,94 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_CLICKSCROLL) {
+      // баг: после нажатия на левую панель она перестаёт листаться ВВЕРХ.
+      // Реальные wheel через CDP debugger (sendInputEvent headless не скроллит).
+      const dbg = win.webContents.debugger;
+      dbg.attach('1.3');
+      const cdp = (m, p) => dbg.sendCommand(m, p);
+      const wheel = (x, y, dy) => cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy, pointerType: 'mouse' });
+      const clickAt = async (x, y) => {
+        await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, clickCount: 1, button: 'left', pointerType: 'mouse' });
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, clickCount: 1, button: 'left', pointerType: 'mouse' });
+      };
+      const stQ = `(JSON.stringify((() => {
+        const lv = document.getElementById('left-view'), rv = document.getElementById('right-view');
+        const lw = lv.closest('.edit-wrap'), rw = rv.closest('.edit-wrap');
+        return {
+        lmode: lw.classList.contains('diffmode') ? 'diff' : 'edit',
+        lwrap: Math.round(lw.scrollTop), lview: Math.round(lv.scrollTop),
+        lgut: Math.round(document.getElementById('left-gutter').scrollTop),
+        lta: Math.round(document.getElementById('left-input').scrollTop),
+        rview: Math.round(rv.scrollTop),
+        rgut: Math.round(document.getElementById('right-gutter').scrollTop),
+        sh: lw.scrollHeight, ch: lw.clientHeight,
+        active: document.activeElement && document.activeElement.id,
+        ev: (window.__evts || []).slice(-6),
+        };
+      })()))`;
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const mk = (n) => Array.from({length: 500}, (_, i) => 'line ' + i + ' ' + 'содержимое '.repeat(5)).join('\\n');
+          document.getElementById('left-input').value = mk(500);
+          document.getElementById('right-input').value = mk(500);
+          document.getElementById('left-input').dispatchEvent(new Event('input'));
+          document.getElementById('right-input').dispatchEvent(new Event('input'));
+          document.getElementById('left-input').blur();
+          document.getElementById('right-input').blur();
+          window.__evts = [];
+          const log = (el, name) => {
+            const nd = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
+                    || Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+            Object.defineProperty(el, 'scrollTop', {
+              get() { return nd.get.call(el); },
+              set(v) { window.__evts.push(Math.round(performance.now()) + ' ' + name + '->' + Math.round(v) + '@' + (new Error().stack || '').split('\\n').slice(1, 4).map(s => (s.trim().match(/renderer\\.js:\\d+/) || [''])[0]).join('<-')); nd.set.call(el, v); },
+              configurable: true,
+            });
+          };
+          log(document.getElementById('left-view'), 'LV');
+          log(document.getElementById('left-view').closest('.edit-wrap'), 'LW');
+          window.addEventListener('scroll', (e) => {
+            const t = e.target;
+            const id = (t.id || (t.closest && t.closest('.edit-wrap') && 'wrap') || t.className || t.tagName || '?') + (t.classList && t.classList.contains('diffmode') ? '.diff' : '');
+            window.__evts.push(Math.round(performance.now()) + ' SCROLL ' + id + ' y=' + Math.round(t.scrollTop));
+          }, true);
+          document.getElementById('left-input').addEventListener('focus', () => {
+            window.__evts.push(Math.round(performance.now()) + ' FOCUS ta wrapTop=' + Math.round(document.getElementById('left-view').closest('.edit-wrap').scrollTop));
+          });
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));
+      const pos = await win.webContents.executeJavaScript(`(() => { const b = document.getElementById('left-view').getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+      // user колесом скроллит ВНИЗ в diff-режиме
+      for (let i = 0; i < 4; i++) { await wheel(pos[0], pos[1], 400); await new Promise((r) => setTimeout(r, 120)); }
+      await new Promise((r) => setTimeout(r, 500));
+      console.log('CLICKSCROLL afterWheelDown:', await win.webContents.executeJavaScript(stQ));
+      // клик по левой панели
+      await clickAt(pos[0], pos[1]);
+      await new Promise((r) => setTimeout(r, 500));
+      const sClick = await win.webContents.executeJavaScript(stQ);
+      console.log('CLICKSCROLL afterClick:', sClick);
+      // теперь колесо ВВЕРХ (то, что не работает у пользователя)
+      for (let i = 0; i < 4; i++) { await wheel(pos[0], pos[1], -400); await new Promise((r) => setTimeout(r, 120)); }
+      await new Promise((r) => setTimeout(r, 700));
+      const sUp = await win.webContents.executeJavaScript(stQ);
+      console.log('CLICKSCROLL afterWheelUp:', sUp);
+      {
+        const c = JSON.parse(sClick), u = JSON.parse(sUp);
+        // 1) после клика позиция ПРОСРОЛЛЕННОГО файла не теряется (не улетает наверх)
+        const kept = Math.abs(c.lwrap - 1600) <= 4 && Math.abs(c.lgut - c.lwrap) <= 2 && Math.abs(c.rview - c.lwrap) <= 2;
+        // 2) из edit-режима панель реально листается колесом (lwrap уменьшился)
+        const scrolls = u.lwrap < c.lwrap - 100;
+        console.log('CLICKSCROLL PASS:', kept && scrolls, '(kept=' + kept + ', scrollsUp=' + scrolls + ')');
+      }
+      const img5 = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-clickscroll-shot.png'), img5.toPNG());
+      console.log('CLICKSCROLL_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');
