@@ -442,8 +442,19 @@ function renderEditMarks() {
   };
   const build = (side, els) => {
     const classes = clsFor(side);
+    // стрелки применения ⇐/⇒ на первой строке каждого блока: без них клик по
+    // панели (edit-режим) убирал кнопки — применяющие стрелки пропадали
+    const k = side === 'left' ? 'lFrom' : 'rFrom';
+    const c = side === 'left' ? 'lCount' : 'rCount';
+    const btnAt = new Map();
+    for (const b of state.blocks) {
+      if (!b[c]) continue;
+      if (b[k] < state[side].lines.length) btnAt.set(b[k], b.id);
+    }
     els.view.innerHTML = state[side].lines
-      .map((l, i) => `<span class="line${classes[i]}">${esc(l) || '&nbsp;'}</span>`)
+      .map((l, i) => `<span class="line${classes[i]}${btnAt.has(i) ? ' has-btns' : ''}">` +
+        `${esc(l) || '&nbsp;'}` + (btnAt.has(i) ? `<span class="em-btns">${applyButtonsHtml(btnAt.get(i))}</span>` : '') +
+        `</span>`)
       .join('');
     // точная геометрия под textarea: clientWidth НЕ включает зарезервированный
     // скроллбар; левый край = фактическая ширина gutter (она может быть >40px

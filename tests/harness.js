@@ -683,6 +683,74 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_EDITARROWS) {
+      // баг пользователя: после клика в панель остаются отметки, но пропадают
+      // стрелки переноса ⇐/⇒. Клик через CDP по тексту, затем клик по стрелке.
+      const dbg = win.webContents.debugger;
+      dbg.attach('1.3');
+      const cdp = (m, p) => dbg.sendCommand(m, p);
+      const clickAt = async (x, y) => {
+        await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, clickCount: 1, button: 'left', pointerType: 'mouse' });
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, clickCount: 1, button: 'left', pointerType: 'mouse' });
+      };
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const A = Array.from({length: 40}, (_, i) => 'line ' + i + ' common text').join('\\n');
+          const B = A.replace('line 5 common text', 'line 5 CHANGED text')
+                     .replace('line 20 common text', 'line 20 CHANGED too');
+          document.getElementById('left-input').value = A;
+          document.getElementById('right-input').value = B;
+          document.getElementById('left-input').dispatchEvent(new Event('input'));
+          document.getElementById('right-input').dispatchEvent(new Event('input'));
+          document.getElementById('left-input').blur();
+          document.getElementById('right-input').blur();
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));
+      console.log('EDITARROWS st_diff:', await win.webContents.executeJavaScript(`JSON.stringify({
+        diffmode: document.getElementById('left-view').closest('.edit-wrap').classList.contains('diffmode'),
+        btnsDiff: document.querySelectorAll('#left-view .apply-btn').length
+          + document.querySelectorAll('#right-view .apply-btn').length,
+      })`));
+      const gv = await win.webContents.executeJavaScript(`(() => { const b = document.getElementById('left-view').getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + Math.min(b.height / 2, 200))]; })()`);
+      await clickAt(gv[0], gv[1]);
+      await new Promise((r) => setTimeout(r, 900));
+      const editSt = await win.webContents.executeJavaScript(`JSON.stringify((() => {
+        const lv = document.getElementById('left-view');
+        const btns = lv.querySelectorAll('.apply-btn');
+        let onTop = 0;
+        for (const b of btns) {
+          const r = b.getBoundingClientRect();
+          if (!r.width) continue;
+          const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (el === b || b.contains(el)) onTop++;
+        }
+        return { editmode: !lv.closest('.edit-wrap').classList.contains('diffmode'),
+                 btns: btns.length, onTop,
+                 marks: lv.querySelectorAll('.line.em-del,.line.em-ins,.line.em-mod,.line.em-mv').length };
+      })())`);
+      console.log('EDITARROWS st_edit:', editSt);
+      const btnPos = await win.webContents.executeJavaScript(`(() => { const b = document.querySelector('#left-view .apply-btn[data-act="to-right"]'); if (!b) return null; const r = b.getBoundingClientRect(); return [Math.round(r.left + r.width/2), Math.round(r.top + r.height/2)]; })()`);
+      let applied = 'NO_BUTTON';
+      if (btnPos) {
+        const before = await win.webContents.executeJavaScript(`document.getElementById('right-input').value`);
+        await clickAt(btnPos[0], btnPos[1]);
+        await new Promise((r) => setTimeout(r, 900));
+        const after = await win.webContents.executeJavaScript(`document.getElementById('right-input').value`);
+        applied = before === after ? 'NOT_APPLIED' : 'APPLIED';
+      }
+      console.log('EDITARROWS click_arrow:', applied, JSON.stringify(btnPos));
+      const es = JSON.parse(editSt);
+      console.log('EDITARROWS PASS:', es.editmode && es.btns >= 2 && es.onTop === es.btns && es.marks >= 2 && applied === 'APPLIED',
+        JSON.stringify(es));
+      await win.webContents.capturePage().then(async (img) => {
+        await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-editarrows-shot.png'), img.toPNG());
+      });
+      console.log('EDITARROWS_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');
