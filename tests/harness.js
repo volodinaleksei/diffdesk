@@ -554,6 +554,135 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_WHEELSYNC) {
+      // баг пользователя: клик по панели -> отметки различий пропадают;
+      // листание колесом -> нумерация пропадает. Реальные wheel/click через CDP.
+      // Цели: текст diffview (сценарий user), КОЛОНКА НОМЕРОВ (gutter — это
+      // скроллируемый div: колесо по нему скроллит сам gutter, а не view!),
+      // шапка панели.
+      const dbg = win.webContents.debugger;
+      dbg.attach('1.3');
+      const cdp = (m, p) => dbg.sendCommand(m, p);
+      const wheel = (x, y, dy) => cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy, pointerType: 'mouse' });
+      const clickAt = async (x, y) => {
+        await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, clickCount: 1, button: 'left', pointerType: 'mouse' });
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, clickCount: 1, button: 'left', pointerType: 'mouse' });
+      };
+      const stQ = `(JSON.stringify((() => {
+        const lv = document.getElementById('left-view'), rv = document.getElementById('right-view');
+        const lw = lv.closest('.edit-wrap');
+        const lg = document.getElementById('left-gutter');
+        const vis = (e) => getComputedStyle(e).visibility;
+        const firstNum = (() => {
+          // номер, чей rect попадает ниже верха окна (первый видимый gut-cell)
+          const cells = lg.querySelectorAll('.gut-cell');
+          const top = lg.getBoundingClientRect().top;
+          for (const c of cells) { if (c.textContent && c.getBoundingClientRect().bottom > top + 2) return c.textContent; }
+          return 'NONE';
+        })();
+        return {
+          lmode: lw.classList.contains('diffmode') ? 'diff' : 'edit',
+          lviewVis: vis(lv),
+          lwrap: Math.round(lw.scrollTop), lview: Math.round(lv.scrollTop), lgut: Math.round(lg.scrollTop),
+          lgScrollH: Math.round(lg.scrollHeight), lwScrollH: Math.round(lw.scrollHeight), lvScrollH: Math.round(lv.scrollHeight),
+          firstNum,
+          rview: Math.round(rv.scrollTop),
+          active: document.activeElement && document.activeElement.id,
+        };
+      })()))`;
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const mk = () => Array.from({length: 500}, (_, i) => 'line ' + i + ' ' + 'содержимое '.repeat(5)).join('\\n');
+          const A = mk().split('\\n');
+          const B = A.slice();
+          B[50] = 'line 50 ИЗМЕНЕНО ' + 'содержимое '.repeat(5);
+          B.splice(300, 0, 'новая строка вставлена');
+          document.getElementById('left-input').value = A.join('\\n');
+          document.getElementById('right-input').value = B.join('\\n');
+          document.getElementById('left-input').dispatchEvent(new Event('input'));
+          document.getElementById('right-input').dispatchEvent(new Event('input'));
+          document.getElementById('left-input').blur();
+          document.getElementById('right-input').blur();
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));
+      const gv = await win.webContents.executeJavaScript(`(() => { const b = document.getElementById('left-view').getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+      const gg = await win.webContents.executeJavaScript(`(() => { const b = document.getElementById('left-gutter').getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+      console.log('WHEELSYNC st0_loaded:', await win.webContents.executeJavaScript(stQ));
+      // A) колесо ПО КОЛОНКЕ НОМЕРОВ в diff-режиме
+      for (let i = 0; i < 4; i++) { await wheel(gg[0], gg[1], 400); await new Promise((r) => setTimeout(r, 120)); }
+      await new Promise((r) => setTimeout(r, 500));
+      const sa = await win.webContents.executeJavaScript(stQ);
+      console.log('WHEELSYNC A_gutterwheel_diff:', sa);
+      // B) клик по колонке номеров
+      await clickAt(gg[0], gg[1]);
+      await new Promise((r) => setTimeout(r, 700));
+      const sb = await win.webContents.executeJavaScript(stQ);
+      console.log('WHEELSYNC B_gutterclick:', sb);
+      // C) ещё колесо по номерам
+      for (let i = 0; i < 3; i++) { await wheel(gg[0], gg[1], 300); await new Promise((r) => setTimeout(r, 120)); }
+      await new Promise((r) => setTimeout(r, 600));
+      const sc = await win.webContents.executeJavaScript(stQ);
+      console.log('WHEELSYNC C_gutterwheel2:', sc);
+      // D) клик по ТЕКСТУ панели (edit-режим) -> отметки должны ОСТАТЬСЯ,
+      // фоновый слой выравнен с textarea
+      await clickAt(gv[0], gv[1]);
+      await new Promise((r) => setTimeout(r, 700));
+      const sd = await win.webContents.executeJavaScript(`(JSON.stringify((() => {
+        const lv = document.getElementById('left-view'), lw = lv.closest('.edit-wrap');
+        const rv = document.getElementById('right-view');
+        const marksL = lv.querySelectorAll('.line.em-del, .line.em-ins, .line.em-mod, .line.em-mv').length;
+        const marksR = rv.querySelectorAll('.line.em-del, .line.em-ins, .line.em-mod, .line.em-mv').length;
+        // фоновый слой не скроллится сам — он нативно листается с обёрткой;
+        // выравнивание = смещение 20-й строки слоя от верхней кромки textarea
+        const line20 = lv.children[19], ta = document.getElementById('left-input');
+        return {
+          editmode: !lw.classList.contains('diffmode'),
+          vis: getComputedStyle(lv).visibility,
+          marksL, marksR,
+          gut: Math.round(document.getElementById('left-gutter').scrollTop),
+          wrapTop: Math.round(lw.scrollTop),
+          rel20: line20 ? Math.round(line20.getBoundingClientRect().top - ta.getBoundingClientRect().top) : 'n/a',
+          active: document.activeElement && document.activeElement.id,
+        };
+      })()))`);
+      console.log('WHEELSYNC D_click_text_marks:', sd);
+      // E) колесо вниз в edit-режиме — фоновый слой и нумерация едут с текстом
+      for (let i = 0; i < 4; i++) { await wheel(gv[0], gv[1], 400); await new Promise((r) => setTimeout(r, 120)); }
+      await new Promise((r) => setTimeout(r, 600));
+      const se = await win.webContents.executeJavaScript(`(JSON.stringify((() => {
+        const lv = document.getElementById('left-view'), lw = lv.closest('.edit-wrap');
+        const ta = document.getElementById('left-input');
+        const line20 = lv.children[19];
+        return { wrapTop: Math.round(lw.scrollTop),
+                 gut: Math.round(document.getElementById('left-gutter').scrollTop),
+                 marksL: lv.querySelectorAll('.line.em-del, .line.em-ins, .line.em-mod, .line.em-mv').length,
+                 rel20: line20 ? Math.round(line20.getBoundingClientRect().top - ta.getBoundingClientRect().top) : 'n/a' };
+      })()))`);
+      console.log('WHEELSYNC E_wheel_edit:', se);
+      {
+        const a = JSON.parse(sa), b = JSON.parse(sb), c = JSON.parse(sc), d = JSON.parse(sd), e = JSON.parse(se);
+        const viewFollows = a.lview > 1400 && Math.abs(a.lgut - a.lview) <= 2;
+        const clickKeeps = Math.abs(b.lview - a.lview) <= 4;
+        const wheel2 = c.lview > a.lview + 100 && Math.abs(c.lgut - c.lview) <= 2;
+        // слева 1 изменённая строка, справа изменённая+вставленная
+        const marksInEdit = d.editmode && d.vis === 'visible' && d.marksL >= 1 && d.marksR >= 2;
+        const wheelSync = e.wrapTop > d.wrapTop + 100 && Math.abs(e.gut - e.wrapTop) <= 2 && e.marksL >= 1;
+        // выравнивание фона с textarea: rel20 постоянен в обеих точках и равен
+        // паддинг 8 + 19 визуальных строк*19,5 (строки одинаковые, переносов нет)
+        const expectRel = Math.round(8 + 19.5 * 19);   // паддинг 8 + 19 визуальных строк (379)
+        const aligned = Math.abs(d.rel20 - expectRel) <= 2 && e.rel20 === d.rel20;
+        console.log('WHEELSYNC PASS:', viewFollows && clickKeeps && wheel2 && marksInEdit && wheelSync && aligned,
+          '(A=' + viewFollows + ', B=' + clickKeeps + ', C=' + wheel2 + ', D marks=' + marksInEdit + ' ' + JSON.stringify(d) + ', E sync=' + wheelSync + ' aligned=' + aligned + ' ' + JSON.stringify(e) + ')');
+      }
+      await win.webContents.capturePage().then(async (img) => {
+        await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-wheelsync-shot.png'), img.toPNG());
+      });
+      console.log('WHEELSYNC_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

@@ -74,7 +74,11 @@ main { flex: 1; display: flex; min-height: 0; }
   font: 13px/1.5 var(--mono);
   background: var(--panel);
   border-right: 1px solid var(--border);
-  overflow-y: auto; scrollbar-width: none; user-select: none;
+  /* overflow:hidden (не auto!): scrollTop программно работает, но колесо,
+     поймаемое на колонке номеров, НЕ скроллит её саму — иначе номера уезжают
+     от текста («пропала нумерация»). Wheel перехватывается и перенаправляется
+     в активный скроллер панели (см. renderer.js) */
+  overflow-y: hidden; scrollbar-width: none; user-select: none;
 }
 /* одна ячейка нумерации = одна ВИЗУАЛЬНАЯ строка diff/edit-слоя; для
    перенесённой длинной строки генерируется несколько ячеек (число только
@@ -89,7 +93,7 @@ main { flex: 1; display: flex; min-height: 0; }
 
 .edit-wrap { flex: 1; display: flex; min-height: 0; position: relative; overflow-y: auto; }
 #left-input, #right-input {
-  position: relative; flex: 1; min-height: 100%;
+  position: relative; z-index: 1; flex: 1; min-height: 100%;  /* поверх фонового слоя отметок */
   resize: none; border: none; outline: none;
   background: transparent; color: var(--fg);
   font: 13px/1.5 var(--mono);
@@ -111,11 +115,19 @@ main { flex: 1; display: flex; min-height: 0; }
 .edit-wrap.diffmode textarea { opacity: 0; pointer-events: none; height: 0; min-height: 0; }
 .edit-wrap.diffmode { overflow-y: hidden; }
 .edit-wrap.diffmode .diffview { color: var(--fg); pointer-events: auto; overflow-y: auto; }
-/* в режиме правки diffview скрыта ЦЕЛИКОМ: у span-подсветок (.del/.ins/.mv)
-   собственные color/background, наследуемый transparent их не гасит — иначе
-   в edit-режиме красная/синяя подсветка (со «старым» scrollTop) просвечивает
-   сквозь чёрный текст textarea, и строки накладываются друг на друга */
-.edit-wrap:not(.diffmode) .diffview { visibility: hidden; }
+/* в режиме правки diffview = фоновый слой отметок (генерируется
+   renderEditMarks): абсолютно растянут по высоте контента и лежит ВНУТРИ
+   скроллящейся обёртки — скроллится вместе с textarea нативно, синхронизация
+   scrollTop не нужна. Глифы рисует textarea (z-index выше), слой — только
+   фон строк. Раньше весь diffview скрывался в edit (visibility:hidden), и
+   любой клик по панели гасил ВСЕ отметки («пропадают отличия») */
+.edit-wrap:not(.diffmode) .diffview {
+  visibility: visible; pointer-events: none;
+  color: transparent;
+  top: 0; bottom: auto; height: auto;      /* высота = контент, листается вместе с обёрткой */
+  left: 41px; width: auto;                 /* старт как у textarea: gutter 40px + border 1px */
+  right: 0; overflow: hidden;
+}
 
 .diffview .line { display: block; min-height: 1.5em; }
 .diffview .ins  { background: var(--ins-bg); color: var(--ins-fg); border-radius: 2px; }
@@ -124,6 +136,12 @@ main { flex: 1; display: flex; min-height: 0; }
 .diffview .mod  { background: var(--mod-line); }
 .diffview .ph   { background: repeating-linear-gradient(45deg, #2a2c33, #2a2c33 4px, #232429 4px, #232429 8px); }
 .diffview .ph.has-badge { background: #16222e; }
+/* фоновые отметки для edit-режима (слой под textarea): только фон строки,
+   глифы рисует textarea, поэтому color у глифов слоя не важен */
+.diffview .em-del { background: rgba(85, 35, 35, .75); }
+.diffview .em-ins { background: rgba(29, 74, 43, .75); }
+.diffview .em-mod { background: rgba(74, 58, 30, .75); }
+.diffview .em-mv  { background: rgba(29, 58, 85, .75); }
 
 /* подпись «Text moved with changes to line N (NN% similarity)» */
 .move-badge {

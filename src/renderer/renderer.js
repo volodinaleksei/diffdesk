@@ -213,10 +213,23 @@ function syncScroll(y) {
   if (clamped !== y) syncScroll(clamped);  // подтянуть всех к доступному пределу
 }
 let lastWheelT = 0;   // момент последнего wheel: признак пользовательского скролла
-window.addEventListener('wheel', () => {
+window.addEventListener('wheel', (e) => {
   lastWheelT = performance.now();
   revealGuardUntil = 0;   // пользователь взял скролл в свои руки
-}, { capture: true, passive: true });
+  // wheel ПО КОЛОНКЕ НОМЕРОВ: gutter больше не скроллируется сам (overflow
+  // hidden), иначе номера уезжают от текста и «пропадают». Прокручиваем
+  // активный скроллер своей панели через общую синхронизацию.
+  const gut = e.target.closest && e.target.closest('.gutter');
+  if (gut) {
+    e.preventDefault();
+    const els = gut === L.gutter ? L : Rt;
+    const wrap = els.input.closest('.edit-wrap');
+    const scroller = wrap.classList.contains('diffmode') ? els.view : wrap;
+    const lh = LINE_H;
+    const dy = e.deltaY * (e.deltaMode === 1 ? lh : e.deltaMode === 2 ? scroller.clientHeight : 1);
+    syncScroll(scroller.scrollTop + dy);
+  }
+}, { capture: true, passive: false });
 // reveal-guard: клик по diffview -> focus textarea с кареткой в начале файла
 // заставляет браузер асинхронно ДОКРУТИТЬ обёртку к каретке (reveal-native,
 // preventScroll игнорируется) — панель «улетает» наверх, колесо после клика
@@ -304,6 +317,9 @@ function setMode(side, mode /* 'edit' | 'diff' */) {
   lastScrollY = y;
   suppressScrollUntil = performance.now() + 150;   // suppress собственных scroll-эхо
   wrap.classList.toggle('diffmode', is);
+  // фоновый слой отметок живёт только в edit-режиме: инлайн-ширину от
+  // renderEditMarks снять — в diff-режиме view растянут по inset
+  if (is) { els.view.style.width = ''; els.view.style.left = ''; }
   // вход в edit: textarea ещё с инлайн height:0px из diff-режима — обёртка
   // не имеет скролливаемой высоты, запись позиции клампится в 0; каретка
   // (обычно начало файла) дополнительно докручивает панель. Поднять высоту,
@@ -343,6 +359,7 @@ async function doRefresh(force) {
           state.left.lines, state.right.lines, { ...engineOpts(), diffType: 'line', detectMoves: false });
         state.blocks = quick.blocks;
         updateCounter();
+        renderEditMarks();   // фоновые отметки в edit-режиме — по свежему списку блоков
       } finally { state._counting = false; }
     }
     return;
@@ -392,11 +409,51 @@ function renderPlain() {
   const wrapL = L.input.closest('.edit-wrap');
   L.gutter.innerHTML = plainGutterHtml(state.left.lines, L.input);
   Rt.gutter.innerHTML = plainGutterHtml(state.right.lines, Rt.input);
+  renderEditMarks();
   autoGrow(L.input); autoGrow(Rt.input);
-  // innerHTML выше сбрасывает scrollTop gutter в 0 — вернуть на позицию
+  // innerHTML выше сбрасывает scrollTop gutter/view в 0 — вернуть на позицию
   // скролла обёртки, иначе номера «пропадают»/уезжают при перерисовке
   L.gutter.scrollTop = wrapL.scrollTop;
   Rt.gutter.scrollTop = Rt.input.closest('.edit-wrap').scrollTop;
+  L.view.scrollTop = wrapL.scrollTop;
+  Rt.view.scrollTop = Rt.input.closest('.edit-wrap').scrollTop;
+}
+
+// Фоновые отметки отличий в режиме правки: слой лежит ПОД textarea (textarea
+// рисует глифы, слой — только фон строк), поэтому подсветка не исчезает при
+// клике в панель. Строки генерируются 1:1 по линиям панели (без ph-заглушек),
+// при той же ширине/шрифте/переносах — фактуры совпадают, а scrollTop слоя
+// синхронизируется с обёрткой (applyScrollPos/renderPlain).
+function renderEditMarks() {
+  const clsFor = (side) => {
+    const k = side === 'left' ? 'lFrom' : 'rFrom';
+    const c = side === 'left' ? 'lCount' : 'rCount';
+    const classes = new Array(Math.max(0, state[side].lines.length)).fill('');
+    for (const b of state.blocks) {
+      if (!b[c]) continue;
+      let cls;
+      const other = side === 'left' ? b.rCount : b.lCount;
+      if (b.movedTo || b.movedFrom) cls = ' em-mv';
+      else if (other) cls = side === 'left' ? ' em-mod' : ' em-ins';
+      else cls = side === 'left' ? ' em-del' : ' em-ins';
+      for (let i = b[k]; i < Math.min(b[k] + b[c], classes.length); i++) classes[i] = cls;
+    }
+    return classes;
+  };
+  const build = (side, els) => {
+    const classes = clsFor(side);
+    els.view.innerHTML = state[side].lines
+      .map((l, i) => `<span class="line${classes[i]}">${esc(l) || '&nbsp;'}</span>`)
+      .join('');
+    // точная геометрия под textarea: clientWidth НЕ включает зарезервированный
+    // скроллбар; левый край = фактическая ширина gutter (она может быть >40px
+    // на 4-значных номерах) — иначе переносы и фон фоновых строк разъедутся
+    // с глифами textarea
+    els.view.style.width = els.input.clientWidth + 'px';
+    els.view.style.left = els.gutter.offsetWidth + 'px';
+  };
+  build('left', L);
+  build('right', Rt);
 }
 
 // Номера для edit-режима: mirror-слой с теми же стилями переноса, что и
