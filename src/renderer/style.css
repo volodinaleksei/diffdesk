@@ -11,7 +11,48 @@
   --del-fg: #f0908c;
   --mod-line: #4a3a1e;
   --accent: #4d8dfd;
+  --mv-bg: #1d3a55;
+  --mv-fg: #7db8e8;
+  --ph-a: #2a2c33;
+  --ph-b: #232429;
+  --badge-bg: #14212e;
+  --badge-border: #2c4f6e;
+  --em-del-bg: rgba(85, 35, 35, .75);
+  --em-ins-bg: rgba(29, 74, 43, .75);
+  --em-mod-bg: rgba(74, 58, 30, .75);
+  --em-mv-bg: rgba(29, 58, 85, .75);
+  --gutter-fg: #565a66;
+  --apply-bg: #223047;
+  --spinner-track: #2b3a55;
   --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+}
+/* Светлая тема (атрибут выставляет JS: renderer.js) */
+:root[data-theme="light"] {
+  --bg: #f2f3f6;
+  --panel: #ffffff;
+  --panel2: #f4f5f8;
+  --border: #d3d6dd;
+  --fg: #2b2d33;
+  --muted: #6b7078;
+  --ins-bg: #d4efdb;
+  --ins-fg: #1c6b33;
+  --del-bg: #fbe1df;
+  --del-fg: #a93832;
+  --mod-line: #f0d9a0;
+  --accent: #2f6fd6;
+  --mv-bg: #dbeafe;
+  --mv-fg: #2563a8;
+  --ph-a: #e9ebef;
+  --ph-b: #f3f4f7;
+  --badge-bg: #eaf3fc;
+  --badge-border: #a9c8e8;
+  --em-del-bg: rgba(251, 214, 211, .8);
+  --em-ins-bg: rgba(200, 235, 212, .8);
+  --em-mod-bg: rgba(240, 217, 160, .65);
+  --em-mv-bg: rgba(205, 226, 248, .8);
+  --gutter-fg: #858a93;
+  --apply-bg: #e6eefb;
+  --spinner-track: #b9cbe8;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
@@ -70,7 +111,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .edit-wrap { flex: 1; display: flex; min-height: 0; position: relative; }
 .gutter {
   flex: none; padding: 8px 6px 8px 0; min-width: 40px;
-  text-align: right; color: #565a66;
+  text-align: right; color: var(--gutter-fg);
   font: 13px/1.5 var(--mono);
   background: var(--panel);
   border-right: 1px solid var(--border);
@@ -132,35 +173,35 @@ main { flex: 1; display: flex; min-height: 0; }
 .diffview .line { display: block; min-height: 1.5em; }
 .diffview .ins  { background: var(--ins-bg); color: var(--ins-fg); border-radius: 2px; }
 .diffview .del  { background: var(--del-bg); color: var(--del-fg); border-radius: 2px; }
-.diffview .mv   { background: #1d3a55; color: #7db8e8; border-radius: 2px; }
+.diffview .mv   { background: var(--mv-bg); color: var(--mv-fg); border-radius: 2px; }
 .diffview .mod  { background: var(--mod-line); }
-.diffview .ph   { background: repeating-linear-gradient(45deg, #2a2c33, #2a2c33 4px, #232429 4px, #232429 8px); }
-.diffview .ph.has-badge { background: #16222e; }
+.diffview .ph   { background: repeating-linear-gradient(45deg, var(--ph-a), var(--ph-a) 4px, var(--ph-b) 4px, var(--ph-b) 8px); }
+.diffview .ph.has-badge { background: var(--badge-bg); }
 /* фоновые отметки для edit-режима (слой под textarea): только фон строки,
    глифы рисует textarea, поэтому color у глифов слоя не важен */
-.diffview .em-del { background: rgba(85, 35, 35, .75); }
-.diffview .em-ins { background: rgba(29, 74, 43, .75); }
-.diffview .em-mod { background: rgba(74, 58, 30, .75); }
-.diffview .em-mv  { background: rgba(29, 58, 85, .75); }
+.diffview .em-del { background: var(--em-del-bg); }
+.diffview .em-ins { background: var(--em-ins-bg); }
+.diffview .em-mod { background: var(--em-mod-bg); }
+.diffview .em-mv  { background: var(--em-mv-bg); }
 
 /* подпись «Text moved with changes to line N (NN% similarity)» */
 .move-badge {
   pointer-events: auto; cursor: pointer;
   display: inline-block; margin-left: 10px;
-  padding: 0 8px; border: 1px solid #2c4f6e; border-radius: 10px;
-  background: #14212e; color: #7db8e8;
+  padding: 0 8px; border: 1px solid var(--badge-border); border-radius: 10px;
+  background: var(--badge-bg); color: var(--mv-fg);
   font: 11px/1.6 "Segoe UI", system-ui, sans-serif;
   font-style: italic; vertical-align: middle; user-select: none;
   white-space: nowrap;
 }
-.move-badge:hover { background: #1d3a55; color: #bfe0ff; }
+.move-badge:hover { background: var(--mv-bg); color: var(--mv-fg); }
 
 /* кнопки применения — появляются на блоке отличия при наведении мышью (дифф-режим) */
 .apply-btn {
   pointer-events: auto;
   display: inline-block; margin: 0 3px; padding: 0 5px;
   border: 1px solid var(--accent); border-radius: 4px;
-  background: #223047; color: var(--accent);
+  background: var(--apply-bg); color: var(--accent);
   font: 11px/1.4 var(--mono); cursor: pointer; user-select: none;
   vertical-align: middle;
 }
@@ -180,7 +221,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #busy-indicator[hidden] { display: none; }
 .spinner {
   width: 11px; height: 11px; border-radius: 50%;
-  border: 2px solid #2b3a55; border-top-color: var(--accent);
+  border: 2px solid var(--spinner-track); border-top-color: var(--accent);
   animation: spin .7s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -188,4 +229,7 @@ body.busy, body.busy * { cursor: progress; }
 .lg-del { background: var(--del-bg); border: 1px solid var(--del-fg); }
 .lg-ins { background: var(--ins-bg); border: 1px solid var(--ins-fg); }
 .lg-mod { background: var(--mod-line); }
-.lg-mv { background: #1d3a55; border: 1px solid #7db8e8; }
+.lg-mv { background: var(--mv-bg); border: 1px solid var(--mv-fg); }
+
+/* селектор темы в шапке — компактнее обычных контролов */
+#theme { padding: 4px 6px; font-size: 12px; }
