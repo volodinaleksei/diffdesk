@@ -115,6 +115,9 @@ main { flex: 1; display: flex; min-height: 0; }
   font: 13px/1.5 var(--mono);
   background: var(--panel);
   border-right: 1px solid var(--border);
+  /* sticky left:0 — при горизонтальном скролле (режим без переноса)
+     номера остаются на месте, текст уходит под них */
+  position: sticky; left: 0; z-index: 2;
   /* overflow:hidden (не auto!): scrollTop программно работает, но колесо,
      поймаемое на колонке номеров, НЕ скроллит её саму — иначе номера уезжают
      от текста («пропала нумерация»). Wheel перехватывается и перенаправляется
@@ -132,7 +135,28 @@ main { flex: 1; display: flex; min-height: 0; }
   pointer-events: none;
 }
 
-.edit-wrap { flex: 1; display: flex; min-height: 0; position: relative; overflow-y: auto; }
+.edit-wrap { flex: 1; display: flex; min-height: 0; position: relative; overflow-y: auto; overflow-x: hidden; }
+/* горизонтальный ползунок — только в режиме «без переноса» (класс hnowrap
+   вешает JS по чекбоксу «перенос»). В режиме переноса overflow-x держится
+   hidden: при overflow-y:auto браузер по спецификации дал бы overflow-x:auto,
+   и любое фантомное переполнение (устаревшая инлайн-ширина слоя diffview,
+   резерв вертикального скроллбара) рисовало ползунок даже при ПУСТОМ тексте
+   в узком окне — баг со скриншота */
+.edit-wrap.hnowrap { overflow-x: auto; }
+/* режим «без переноса»: строки не переносятся; ширину textarea ставит JS
+   по scrollWidth (width:max-content для textarea работает ненадёжно),
+   в edit ползунок у обёртки, в diff — у самого diffview */
+/*_spec: базовые правила сидят на #left-input/#right-input (ID), поэтому
+   переопределение тоже привязываем к ID — иначе class'у они не указ */
+.edit-wrap.hnowrap #left-input, .edit-wrap.hnowrap #right-input {
+  white-space: pre; overflow-wrap: normal;
+  flex: 0 0 auto; min-width: 100%; overflow: visible;
+}
+.edit-wrap.hnowrap .diffview { white-space: pre; overflow-wrap: normal; }
+.edit-wrap:not(.diffmode).hnowrap .diffview { overflow: hidden; }
+.edit-wrap.hnowrap.diffmode .diffview { overflow-x: auto; }
+/* фон подсветки длинной строки должен тянуться на всю её длину */
+.edit-wrap.hnowrap .diffview .line { width: max-content; min-width: 100%; }
 #left-input, #right-input {
   position: relative; z-index: 1; flex: 1; min-height: 100%;  /* поверх фонового слоя отметок */
   resize: none; border: none; outline: none;

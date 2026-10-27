@@ -751,6 +751,111 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_HSCROLL) {
+      // баг пользователя: при уменьшении окна под панелями появляются
+      // горизонтальные ползунки даже при ПУСТОМ тексте + новая фича:
+      // чекбокс «перенос» = переносить длинные строки (без ползунка) /
+      // не переносить (горизонтальный ползунок, синхронно в двух панелях).
+      await new Promise((r) => setTimeout(r, 800));
+      const geo = () => win.webContents.executeJavaScript(`JSON.stringify((() => {
+        const out = { inner: innerWidth, wraps: [], x: [] };
+        for (const ww of document.querySelectorAll('.edit-wrap')) {
+          const diff = ww.classList.contains('diffmode');
+          const sc = diff ? ww.querySelector('.diffview') : ww;
+          const ox = getComputedStyle(sc).overflowX;
+          out.wraps.push({ pane: ww.closest('.pane').id, cw: sc.clientWidth, sw: sc.scrollWidth,
+                           bar: (ox === 'auto' || ox === 'scroll') && sc.scrollWidth > sc.clientWidth + 1,
+                           sl: Math.round(sc.scrollLeft) });
+        }
+        out.x = out.wraps.map(w => w.sl);
+        out.diffL = document.getElementById('left-view').scrollLeft;
+        out.mode = document.querySelector('#left-view').closest('.edit-wrap').classList.contains('diffmode') ? 'diff' : 'edit';
+        out.nowrap = document.querySelector('#left-view').closest('.edit-wrap').classList.contains('hnowrap');
+        const dbgv = document.getElementById('left-view');
+        const dbgw = dbgv.closest('.edit-wrap');
+        out.dbg = {
+          viewInlineW: dbgv.style.width || '-', viewComputedW: Math.round(parseFloat(getComputedStyle(dbgv).width)),
+          viewPos: getComputedStyle(dbgv).position, viewLeft: dbgv.style.left || getComputedStyle(dbgv).left,
+          wrapInlineW: dbgw.style.width || '-', wrapCw: dbgw.clientWidth, wrapSw: dbgw.scrollWidth,
+          paneCw: dbgw.closest('.pane').clientWidth, paneSw: dbgw.closest('.pane').scrollWidth,
+          mainCw: document.querySelector('main').clientWidth, mainSw: document.querySelector('main').scrollWidth,
+          docSw: document.documentElement.scrollWidth,
+        };
+        return out;
+      })())`);
+      // 1) ПУСТОЕ содержимое + узкое окно: ползунков быть не должно
+      win.setContentSize(700, 560);
+      await new Promise((r) => setTimeout(r, 500));
+      const empty = await geo();
+      console.log('HSCROLL empty_narrow:', empty);
+      // 2) длинные строки, перенос ВКЛЮЧЕН: ползунка по-прежнему нет
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const long = 'X'.repeat(400) + ' очень длинная строка '.repeat(30);
+          document.getElementById('left-input').value = 'a\\n' + long + '\\nb';
+          document.getElementById('right-input').value = 'a\\n' + long + ' CHANGED\\nb';
+          document.getElementById('left-input').dispatchEvent(new Event('input'));
+          document.getElementById('right-input').dispatchEvent(new Event('input'));
+          document.getElementById('left-input').blur();
+          document.getElementById('right-input').blur();
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 900));
+      const wrapped = await geo();
+      console.log('HSCROLL wrap_on:', wrapped);
+      // 3) чекбокс «перенос» ВЫКЛЮЧЕН: появляется горизонтальный скролл
+      await win.webContents.executeJavaScript(`
+        (() => { const c = document.getElementById('opt-wordwrap'); c.checked = false;
+                 c.dispatchEvent(new Event('change')); return true; })()
+      `);
+      await new Promise((r) => setTimeout(r, 900));
+      const nowrapDiff = await geo();
+      console.log('HSCROLL nowrap_diff:', nowrapDiff);
+      // 4) горизонтальный скролл синхронен между панелями (diff-режим)
+      await win.webContents.executeJavaScript(`document.getElementById('left-view').scrollLeft = 300; true;`);
+      await new Promise((r) => setTimeout(r, 300));
+      const sync = await win.webContents.executeJavaScript(`JSON.stringify({
+        l: Math.round(document.getElementById('left-view').scrollLeft),
+        r: Math.round(document.getElementById('right-view').scrollLeft),
+      })`);
+      console.log('HSCROLL sync_x:', sync);
+      // 5) edit-режим (клик в панель): ползунок у обёртки, textarea широкая
+      await win.webContents.executeJavaScript(`document.getElementById('left-input').focus(); true;`);
+      await new Promise((r) => setTimeout(r, 600));
+      const editSt = await geo();
+      console.log('HSCROLL nowrap_edit:', editSt);
+      // 6) вернуть перенос: ползунок исчезает
+      await win.webContents.executeJavaScript(`document.getElementById('left-input').blur(); true;`);
+      await new Promise((r) => setTimeout(r, 400));
+      await win.webContents.executeJavaScript(`
+        (() => { const c = document.getElementById('opt-wordwrap'); c.checked = true;
+                 c.dispatchEvent(new Event('change')); return true; })()
+      `);
+      await new Promise((r) => setTimeout(r, 900));
+      const backWrap = await geo();
+      console.log('HSCROLL wrap_back:', backWrap);
+      {
+        const e1 = JSON.parse(empty), w = JSON.parse(wrapped), nd = JSON.parse(nowrapDiff),
+              s = JSON.parse(sync), ed = JSON.parse(editSt), bw = JSON.parse(backWrap);
+        const p1 = e1.wraps.every(x => !x.bar);
+        const p2 = w.wraps.every(x => !x.bar);
+        const p3 = nd.nowrap === true && nd.mode === 'diff';
+        const lnd = nd;
+        const p3b = lnd.wraps.every(x => x.bar);   // nowrap-diff: ползунок есть в обеих
+        const p4 = Math.abs(s.l - 300) < 3 && Math.abs(s.l - s.r) <= 2;   // обе панели на 300
+        const p5 = ed.mode === 'edit' && ed.wraps[0].bar === true;
+        const p6 = bw.wraps.every(x => !x.bar);
+        console.log('HSCROLL PASS:', p1 && p2 && p3 && p3b && p4 && p5 && p6,
+          '(empty=' + p1 + ', wrap=' + p2 + ', nowrap=' + p3 + '/' + p3b + ', sync=' + p4 + ' ' + sync +
+          ', edit=' + p5 + ' ' + JSON.stringify({lsl: ed.x[0], lsw: ed.wraps[0].sw}) + ', back=' + p6 + ')');
+      }
+      const imgH = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-hscroll-shot.png'), imgH.toPNG());
+      console.log('HSCROLL_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

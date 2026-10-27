@@ -19,6 +19,7 @@ const state = {
   diffType: 'word',
   ignoreCase: false,
   ignoreSpace: false,
+  wordWrap: true,    // true = перенос длинных строк; false = ползунок (чекбокс «перенос»)
 };
 
 // ---------- сборка представления (движок — в engine.js) ----------
@@ -265,7 +266,69 @@ function reassertScroll(durationMs = 500) {
 function syncHeights() {
   // скролл diffview синхронизируется с gutter; автовысота textarea — в edit-режиме
   autoGrow(L.input); autoGrow(Rt.input);
+  updateLayerWidths();
   syncGutters();
+}
+
+// ---------- горизонтальный режим: перенос строк vs ползунок ----------
+// state.wordWrap=true (чекбокс «перенос», по умолчанию): длинные строки
+// переносятся — горизонтального ползунка нет ни в edit, ни в diff-режиме
+// (.edit-wrap/.diffview держат overflow-x:hidden: при overflow-y:auto
+// браузер по спецификации сам делал overflow-x:auto, и фантомное
+// переполнение — устаревшая инлайн-ширина слоя diffview, резерв
+// вертикального скроллбара — рисовало ползунок даже при ПУСТОМ тексте).
+// wordWrap=false: класс .hnowrap — строки не переносятся; в edit-режиме
+// ползунком скроллит обёртка (textarea растягиваем width по scrollWidth),
+// в diff-режиме — сам diffview (.line width:max-content для фона строк).
+// Номера строк (gutter) прилипают слева (sticky).
+function updateWordWrap() {
+  for (const els of [L, Rt]) {
+    const wrap = els.input.closest('.edit-wrap');
+    wrap.classList.toggle('hnowrap', !state.wordWrap);
+    // инлайн-ширины из режима «без переноса» (textarea по scrollWidth,
+    // фоновый слой по clientWidth) при возврате к переносу становятся
+    // фантомным переполнением — снять; edit-слой пересчитает renderEditMarks
+    els.input.style.width = '';
+    els.view.style.width = '';
+  }
+  // перераскладка та же, что на resize: переносы/число визуальных строк изменились
+  lastScrollX = 0;
+  if (anyEditing()) renderPlain(); else render();
+}
+// edit-режим без переноса: растянуть textarea по самой длинной строке
+// (white-space:pre -> scrollWidth не зависит от текущей ширины элемента).
+// Diff-режим не трогаем — там ширину дают CSS (.line width:max-content).
+function updateLayerWidths() {
+  for (const els of [L, Rt]) {
+    const wrap = els.input.closest('.edit-wrap');
+    if (!state.wordWrap && !wrap.classList.contains('diffmode')) {
+      // сбросить прежнюю ширину перед измерением: scrollWidth при
+      // выставленном широком width не даёт увидеть РЕАЛЬНУЮ длину
+      // строк после удаления текста (ползунок не shrink-ился бы)
+      els.input.style.width = '';
+      els.input.style.width = (els.input.scrollWidth + 2) + 'px';
+    } else {
+      els.input.style.width = '';
+    }
+  }
+}
+// синхронный ГОРИЗОНТАЛЬНЫЙ скролл обеих панелей (режим без переноса):
+// comparison view — чтобы длинные строки слева и справа оставались
+// выровнены. Схема та же, что у вертикали: время-окно подавления эха.
+let lastScrollX = 0;
+function applyScrollX(x) {
+  for (const els of [L, Rt]) {
+    const wrap = els.input.closest('.edit-wrap');
+    const sc = wrap.classList.contains('diffmode') ? els.view : wrap;
+    if (Math.abs(sc.scrollLeft - x) > 1) sc.scrollLeft = x;
+  }
+}
+function syncScrollX(x) {
+  const now = performance.now();
+  if (now < suppressScrollUntil && Math.abs(x - lastScrollX) <= 2) return;
+  lastScrollX = x;
+  suppressScrollUntil = now + 80;
+  applyScrollX(x);
 }
 function autoGrow(ta) {
   // в diff-режиме textarea скрыта (height:0 по CSS); инлайн-высота из
@@ -289,6 +352,7 @@ function syncGutters() {
 document.querySelectorAll('.edit-wrap').forEach((wrap) => {
   wrap.addEventListener('scroll', () => {
     if (wrap.classList.contains('diffmode')) return;   // неактивный слой: clamping-артефакт
+    if (wrap.scrollLeft > 0 || lastScrollX !== 0) syncScrollX(wrap.scrollLeft);
     if (guardRevealScroll(wrap.scrollTop)) return;
     syncScroll(wrap.scrollTop);
   });
@@ -296,6 +360,7 @@ document.querySelectorAll('.edit-wrap').forEach((wrap) => {
 [['left', L], ['right', Rt]].forEach(([, els]) => {
   els.view.addEventListener('scroll', () => {
     if (!els.view.closest('.edit-wrap').classList.contains('diffmode')) return;
+    if (els.view.scrollLeft > 0 || lastScrollX !== 0) syncScrollX(els.view.scrollLeft);
     if (guardRevealScroll(els.view.scrollTop)) return;
     syncScroll(els.view.scrollTop);
   });
@@ -318,8 +383,10 @@ function setMode(side, mode /* 'edit' | 'diff' */) {
   suppressScrollUntil = performance.now() + 150;   // suppress собственных scroll-эхо
   wrap.classList.toggle('diffmode', is);
   // фоновый слой отметок живёт только в edit-режиме: инлайн-ширину от
-  // renderEditMarks снять — в diff-режиме view растянут по inset
-  if (is) { els.view.style.width = ''; els.view.style.left = ''; }
+  // renderEditMarks снять — в diff-режиме view растянут по inset;
+  // ширина textarea из nowrap-edit-режима — тоже (в diff скрыта, но
+  // инлайн-значение переживёт переключение и всплывёт фантомом)
+  if (is) { els.view.style.width = ''; els.view.style.left = ''; els.input.style.width = ''; }
   // вход в edit: textarea ещё с инлайн height:0px из diff-режима — обёртка
   // не имеет скролливаемой высоты, запись позиции клампится в 0; каретка
   // (обычно начало файла) дополнительно докручивает панель. Поднять высоту,
@@ -409,6 +476,7 @@ function renderPlain() {
   const wrapL = L.input.closest('.edit-wrap');
   L.gutter.innerHTML = plainGutterHtml(state.left.lines, L.input);
   Rt.gutter.innerHTML = plainGutterHtml(state.right.lines, Rt.input);
+  updateLayerWidths();   // nowrap: ширина textarea по scrollWidth — до замера clientWidth в marks
   renderEditMarks();
   autoGrow(L.input); autoGrow(Rt.input);
   // innerHTML выше сбрасывает scrollTop gutter/view в 0 — вернуть на позицию
@@ -867,6 +935,18 @@ $('btn-swapsides').addEventListener('click', () => {
 $('diff-type').addEventListener('change', (e) => { state.diffType = e.target.value; refreshDiffView(); });
 $('opt-ignore-case').addEventListener('change', (e) => { state.ignoreCase = e.target.checked; refreshDiffView(); });
 $('opt-ignore-space').addEventListener('change', (e) => { state.ignoreSpace = e.target.checked; refreshDiffView(); });
+// «перенос» включён = длинные строки переносятся, ползунка нет;
+// выключен = строки показывать целиком, под ними горизонтальный ползунок
+const wrapOpt = $('opt-wordwrap');
+try {
+  if (localStorage.getItem('diffdesk.wordwrap') === 'off') state.wordWrap = false;
+} catch { /* приватный режим */ }
+wrapOpt.checked = state.wordWrap;
+wrapOpt.addEventListener('change', () => {
+  state.wordWrap = wrapOpt.checked;
+  try { localStorage.setItem('diffdesk.wordwrap', state.wordWrap ? 'on' : 'off'); } catch { /* без сохранения */ }
+  updateWordWrap();
+});
 
 $('left-open').addEventListener('click', () => openFile('left'));
 $('right-open').addEventListener('click', () => openFile('right'));
@@ -1022,4 +1102,14 @@ window.api.onMenuAction(async (action, side) => {
 });
 
 // ---------- старт ----------
+// снять возможные инлайн-ширины слоёв из прошлой раскладки (фантом
+// горизонтального переполнения в узком окне — баг со скриншота);
+// edit-слой всё равно пересчитает их в первом renderEditMarks
+for (const els of [L, Rt]) { els.view.style.width = ''; els.input.style.width = ''; }
+// восстановить горизонтальный режим из прошлой сессии (класс — молча,
+// без перерендера: стартовый refreshDiffView всё сам переложит)
+if (!state.wordWrap) {
+  L.input.closest('.edit-wrap').classList.add('hnowrap');
+  Rt.input.closest('.edit-wrap').classList.add('hnowrap');
+}
 refreshDiffView();
