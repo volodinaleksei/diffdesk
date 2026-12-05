@@ -11,9 +11,11 @@ const Rt = { input: $('right-input'), view: $('right-view'), gutter: $('right-gu
 const sideEls = { left: L, right: Rt };
 
 const state = {
-  left:  { lines: [], filePath: null, dirty: false },
-  right: { lines: [], filePath: null, dirty: false },
-  files: { left: null, right: null },   // { path, dirty, eol } — eol: 'lf' | 'crlf' (стиль файла)
+  left:  { lines: [], savedLines: [], dirty: false },
+  right: { lines: [], savedLines: [], dirty: false },
+  // savedLines — снимок панели на момент последней загрузки/сохранения
+  // (dirty-guard при закрытии: sideDirty/isDirty ниже)
+  files: { left: null, right: null },   // { path, dirty, eol, bom } — стиль исходного файла
   blocks: [],      // [{ id, lFrom,lCount, rFrom,rCount }, ...] — координаты в lines[]
   cur: -1,
   diffType: 'word',
@@ -436,7 +438,7 @@ async function doRefresh(force) {
         rows = quick.rows;
         state.blocks = quick.blocks;
         applyRows(rows);
-        status(`Большой объём правок (${changedLines} строк) — сравнение построчно, чтобы не тормозить. Слово/символ включатся сами при уменьшении диффа.`);
+        statusMsg(`Большой объём правок (${changedLines} строк) — сравнение построчно, чтобы не тормозить. Слово/символ включатся сами при уменьшении диффа.`);
         return;
       }
     }
@@ -598,18 +600,18 @@ function histRestore(s) {
 function canUndo() { return hist.pos > 0; }
 function canRedo() { return hist.pos >= 0 && hist.pos < hist.stack.length - 1; }
 function appUndo() {
-  if (!canUndo()) { status('Нечего отменять'); return; }
+  if (!canUndo()) { statusMsg('Нечего отменять'); return; }
   hist.pos--;
   hist.lastTypeSide = null;
   histRestore(hist.stack[hist.pos]);
-  status(`Отменено (${hist.pos + 1}/${hist.stack.length})`);
+  statusMsg(`Отменено (${hist.pos + 1}/${hist.stack.length})`);
 }
 function appRedo() {
-  if (!canRedo()) { status('Нечего повторять'); return; }
+  if (!canRedo()) { statusMsg('Нечего повторять'); return; }
   hist.pos++;
   hist.lastTypeSide = null;
   histRestore(hist.stack[hist.pos]);
-  status(`Повторено (${hist.pos + 1}/${hist.stack.length})`);
+  statusMsg(`Повторено (${hist.pos + 1}/${hist.stack.length})`);
 }
 hist.stack.push(snapshot());   // стартовое (пустое) состояние
 hist.pos = 0;
@@ -637,7 +639,7 @@ function acceptBlock(blockId, dir /* 'to-left' | 'to-right' */) {
     }
   });
   state.cur = -1; // блоки пересчитаны — старый указатель навигации невалиден
-  status('Изменение применено');
+  statusMsg('Изменение применено');
   refreshDiffView(true);
 }
 
@@ -647,15 +649,16 @@ function acceptAll(dir) {
     else setLines('right', state.left.lines.slice());
   });
   state.cur = -1;
-  status(dir === 'to-left' ? 'Правый текст принят целиком' : 'Левый текст принят целиком');
+  statusMsg(dir === 'to-left' ? 'Правый текст принят целиком' : 'Левый текст принят целиком');
   refreshDiffView(true);
 }
 
 function swapText() {
   histApply(() => {
-    const l = state.left.lines, lf = state.files.left;
+    const l = state.left.lines, lf = state.files.left, lsav = state.left.savedLines;
     state.left.lines = state.right.lines; state.files.left = state.files.right;
-    state.right.lines = l; state.files.right = lf;
+    state.left.savedLines = state.right.savedLines;
+    state.right.lines = l; state.files.right = lf; state.right.savedLines = lsav;
     L.input.value = state.left.lines.join('\n');
     Rt.input.value = state.right.lines.join('\n');
     // state.files[side] — объект {path, dirty}: брать .path, иначе [object Object]
@@ -663,7 +666,7 @@ function swapText() {
     Rt.path.textContent = (state.files.right && state.files.right.path) || '';
   });
   state.cur = -1;
-  status('Тексты меняны местами');
+  statusMsg('Тексты меняны местами');
   refreshDiffView(true);
 }
 
@@ -719,6 +722,22 @@ function detectEol(text) {
 function eolJoin(side) {
   return state.files[side] && state.files[side].eol === 'crlf' ? '\r\n' : '\n';
 }
+
+// ---------- dirty-guard: есть ли несохранённые правки ----------
+// Истина о «грязности» панели — сравнение lines со снимком последнего
+// сохранённого/загруженного состояния (savedLines), а не ручные флаги:
+// корректно учитывает undo/redo, применение блоков, печать и свап.
+// main-процесс спрашивает это перед закрытием окна (см. main.js).
+function sideDirty(side) {
+  const cur = state[side].lines, saved = state[side].savedLines;
+  if (cur.length !== saved.length) return true;
+  for (let i = 0; i < cur.length; i++) if (cur[i] !== saved[i]) return true;
+  return false;
+}
+function isDirty() { return sideDirty('left') || sideDirty('right'); }
+// контракт для main.js: закрытие окна спрашивает isDirty() через
+// executeJavaScript (см. dirty-guard в main.js)
+window.isDirty = isDirty;
 
 // ---------- события ввода ----------
 function onInput(side) {
@@ -822,7 +841,7 @@ function onViewClick(e, side) {
         logical = lines.slice(0, li).join('\n').length + (li ? 1 : 0) +
           Math.floor(lineText.length * frac);
       }
-      try { els.input.setSelectionRange(logical, logical); } catch {}
+      try { els.input.setSelectionRange(logical, logical); } catch { /* пустая панель — не критично */ }
       els.input.focus({ preventScroll: true });
       // окно guard'а: до первого wheel/mousedown отбить асинхронный reveal
       revealGuardUntil = performance.now() + 600;
@@ -841,9 +860,15 @@ async function loadTextInto(side, text, filePath) {
   try {
     // уступить кадр, чтобы индикатор отрисовался до split/join на мегабайтах
     await new Promise((r) => setTimeout(r, 0));
+    // UTF-8 BOM: снимаем с текста (не мешает диффу) и запоминаем в
+    // дескрипторе — при сохранении возвращаем на место, как редакторы
+    const bom = text.charCodeAt(0) === 0xFEFF;
+    if (bom) text = text.slice(1);
     histApply(() => {
-      state.files[side] = { path: filePath, dirty: false, eol: detectEol(text) };
+      state.files[side] = { path: filePath, dirty: false, eol: detectEol(text), bom };
       setLines(side, normalizeNewlines(text).split('\n'));
+      // контент пришёл с диска/буфера целиком — панель чистая
+      state[side].savedLines = state[side].lines.slice();
       sideEls[side].path.textContent = filePath || '';
     });
     await doRefresh();
@@ -855,19 +880,23 @@ async function openFile(side) {
     const res = await window.api.openFile();
     if (!res) return;
     await loadTextInto(side, res.text, res.path);
-    status(`Открыт ${res.path}`);
-  } catch (err) { status('Ошибка: ' + err.message); }
+    statusMsg(`Открыт ${res.path}`);
+  } catch (err) { statusMsg('Ошибка: ' + err.message); }
 }
 async function saveFile(side, saveAs) {
   const f = state.files[side];
   try {
-    // eolJoin: сохраняем в стиле исходного файла (CRLF остаётся CRLF)
-    const target = await window.api.saveFile(f && f.path, state[side].lines.join(eolJoin(side)), saveAs || !f);
+    // eol/BOM дескриптора: сохраняем в стиле исходного файла (CRLF
+    // остаётся CRLF, BOM возвращается, если был)
+    const body = (f && f.bom ? '\uFEFF' : '') + state[side].lines.join(eolJoin(side));
+    const target = await window.api.saveFile(f && f.path, body, saveAs || !f);
     if (!target) return;
-    state.files[side] = { path: target, dirty: false, eol: (f && f.eol) || 'lf' };
+    state.files[side] = { path: target, dirty: false, eol: (f && f.eol) || 'lf', bom: !!(f && f.bom) };
+    // записанное = эталонное: панель чистая
+    state[side].savedLines = state[side].lines.slice();
     sideEls[side].path.textContent = target;
-    status(`Сохранён ${target}`);
-  } catch (err) { status('Ошибка: ' + err.message); }
+    statusMsg(`Сохранён ${target}`);
+  } catch (err) { statusMsg('Ошибка: ' + err.message); }
 }
 
 async function pasteFromClipboard(side) {
@@ -875,13 +904,13 @@ async function pasteFromClipboard(side) {
     const text = await navigator.clipboard.readText();
     if (!text) return;
     await loadTextInto(side, text, '');
-    status('Текст вставлен из буфера');
-  } catch (err) { status('Буфер недоступен: ' + err.message); }
+    statusMsg('Текст вставлен из буфера');
+  } catch (err) { statusMsg('Буфер недоступен: ' + err.message); }
 }
 
 // ---------- статус + индикатор работы ----------
 let statusTimer = null;
-function status(msg) {
+function statusMsg(msg) {
   $('status').textContent = msg;
   clearTimeout(statusTimer);
   statusTimer = setTimeout(() => { $('status').textContent = 'Готово'; }, 3000);
@@ -901,7 +930,7 @@ function setBusy(on, msg) {
     el.hidden = true;
     document.body.classList.remove('busy');
   }
-  if (on && msg) status(msg);
+  if (on && msg) statusMsg(msg);
 }
 
 // ---------- кнопки шапки ----------
@@ -918,6 +947,9 @@ $('btn-clear').addEventListener('click', () => {
   histApply(() => {
     setLines('left', ['']); setLines('right', ['']);
     state.files.left = state.files.right = null;
+    // панели пусты и файлов нет — «чистое» состояние
+    state.left.savedLines = state.left.lines.slice();
+    state.right.savedLines = state.right.lines.slice();
     L.path.textContent = Rt.path.textContent = '';
   });
   state.cur = -1;
@@ -1004,10 +1036,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     const f = e.dataTransfer.files[0];
     if (!f) return;
-    if (f.size > 10 * 1024 * 1024) { status('Файл больше 10 МБ'); return; }
+    if (f.size > 10 * 1024 * 1024) { statusMsg('Файл больше 10 МБ'); return; }
     const text = await f.text();
     await loadTextInto(side, text, f.path);
-    status(`Загружен ${f.name}`);
+    statusMsg(`Загружен ${f.name}`);
   });
 });
 
@@ -1041,7 +1073,7 @@ window.api.onMenuAction(async (action, side) => {
     case 'redo': appRedo(); break;
     case 'cut':
     case 'copy': {
-      let text = '';
+      let text;
       if (document.activeElement === ta && ta.selectionEnd > ta.selectionStart) {
         text = ta.value.slice(ta.selectionStart, ta.selectionEnd);
         if (action === 'cut') {
@@ -1059,7 +1091,7 @@ window.api.onMenuAction(async (action, side) => {
         }
       }
       menuClipboardWrite(text);
-      status(action === 'cut' ? 'Вырезано в буфер' : 'Скопировано в буфер');
+      statusMsg(action === 'cut' ? 'Вырезано в буфер' : 'Скопировано в буфер');
       break;
     }
     case 'paste': {
@@ -1076,13 +1108,13 @@ window.api.onMenuAction(async (action, side) => {
         state[side].lines = normalizeNewlines(ta.value).split('\n');
         state.cur = -1;
         refreshDiffView();
-      } catch (err) { status('Буфер недоступен: ' + err.message); }
+      } catch (err) { statusMsg('Буфер недоступен: ' + err.message); }
       break;
     }
     case 'select-all': {
       ta.focus();
       ta.select();
-      status('Текст выделен');
+      statusMsg('Текст выделен');
       break;
     }
     case 'open': await openFile(side); break;
@@ -1091,10 +1123,11 @@ window.api.onMenuAction(async (action, side) => {
     case 'clear': {
       setLines(side, ['']);
       state.files[side] = null;
+      state[side].savedLines = state[side].lines.slice();
       sideEls[side].path.textContent = '';
       state.cur = -1;
       refreshDiffView();
-      status(side === 'left' ? 'Левая панель очищена' : 'Правая панель очищена');
+      statusMsg(side === 'left' ? 'Левая панель очищена' : 'Правая панель очищена');
       break;
     }
   }

@@ -36,6 +36,33 @@ function createWindow() {
     if (!url.startsWith('file://')) e.preventDefault();
   });
 
+  // Dirty-guard: при закрытии окна с несохранёнными правками — подтверждение
+  // (isDirty в renderer.js сравнивает панели с последним сохранённым
+  // состоянием). Чистое состояние закрывается сразу. В режиме харнесса
+  // (DIFFDESK_SHOT без DIFFDESK_CLOSEGUARD) guard отключён: сценарии
+  // завершаются app.quit(), и никто не нажмёт модальный диалог.
+  let closeConfirmed = false;
+  win.on('close', (e) => {
+    if (closeConfirmed || (process.env.DIFFDESK_SHOT && !process.env.DIFFDESK_CLOSEGUARD)) return;
+    e.preventDefault();
+    win.webContents.executeJavaScript('typeof isDirty === "function" ? !!isDirty() : false')
+      .then((dirty) => {
+        if (win.isDestroyed()) return;
+        if (!dirty) { closeConfirmed = true; win.close(); return; }
+        const choice = dialog.showMessageBoxSync(win, {
+          type: 'warning',
+          title: 'DiffDesk',
+          message: 'Есть несохранённые изменения',
+          detail: 'Закрыть приложение? Несохранённый текст панелей будет потерян.',
+          buttons: ['Всё равно закрыть', 'Отмена'],
+          defaultId: 1,   // безопасный выбор по умолчанию (Enter = Отмена)
+          cancelId: 1,
+        });
+        if (choice === 0) { closeConfirmed = true; win.close(); }
+      })
+      .catch(() => { if (!win.isDestroyed()) win.destroy(); });
+  });
+
   // Тестовый харнесс (скриншот + сценарии по env-флагам DIFFDESK_*).
   // Подключается ТОЛЬКО при DIFFDESK_SHOT=1; в собранном приложении
   // (build.files = src/**) каталога tests/ нет — код недостижим.

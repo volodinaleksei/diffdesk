@@ -1,0 +1,28 @@
+# CI: тесты diff-движка (Node), линт и критический npm-audit.
+# Бинарник Electron для этого не нужен (ELECTRON_SKIP_BINARY_DOWNLOAD):
+# UI-сценарии харнесса требуют Xvfb и реальных кликов — остаются локальными
+# (tests/harness.js, env DIFFDESK_SHOT=1).
+name: test
+on:
+  push:
+    branches: [master]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: npm ci
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Тесты движка
+        run: npm test
+      - name: ESLint
+        run: npm run lint
+      - name: 'npm audit (fail на critical)'
+        run: npm audit --audit-level=critical

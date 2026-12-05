@@ -864,7 +864,8 @@ function attach(win) {
       // и сохранение стиля в дескрипторе после «Сохранить как».
       const st = await win.webContents.executeJavaScript(`
         (async () => {
-          await loadTextInto('left', 'a\\r\\nb\\r\\nc\\r\\nd', 'C:\\\\tmp\\\\crlf.txt');
+          const BOM = String.fromCharCode(0xFEFF);
+          await loadTextInto('left', BOM + 'a\\r\\nb\\r\\nc\\r\\nd', 'C:\\\\tmp\\\\crlf.txt');
           await loadTextInto('right', 'x\\ny\\nz', 'C:\\\\tmp\\\\lf.txt');
           const LF = String.fromCharCode(10), CR = String.fromCharCode(13), CRLF = CR + LF;
           const res = {
@@ -872,6 +873,10 @@ function attach(win) {
               && state.left.lines.join(eolJoin('left')) === 'a' + CRLF + 'b' + CRLF + 'c' + CRLF + 'd',
             lfKept:    state.files.right.eol === 'lf'
               && state.right.lines.join(eolJoin('right')) === 'x' + LF + 'y' + LF + 'z',
+            // BOM снят с диффа, но вернётся при сохранении (как в редакторах)
+            bomStripped: state.files.left.bom === true && state.left.lines[0] === 'a',
+            bomRestored: (state.files.left.bom ? BOM : '') + state.left.lines.join(eolJoin('left'))
+              === BOM + 'a' + CRLF + 'b' + CRLF + 'c' + CRLF + 'd',
           };
           // свап: дескрипторы (и eol) меняются местами вместе с текстами
           document.getElementById('btn-swapsides').click();
@@ -886,9 +891,35 @@ function attach(win) {
       `);
       const r = JSON.parse(st);
       console.log('EOLSAVE_TEST:', st);
-      console.log('EOLSAVE PASS:', r.crlfKept && r.lfKept && r.swapCarries && r.saveAsNew);
+      console.log('EOLSAVE PASS:', r.crlfKept && r.lfKept && r.swapCarries && r.saveAsNew && r.bomStripped && r.bomRestored);
       app.quit();
       return;
+    }
+    if (process.env.DIFFDESK_CLOSEGUARD) {
+      // dirty-guard закрытия окна (см. main.js). Два прогона, оба проверяет
+      // внешний скрипт по логу и поведению процесса:
+      //  A) DIFFDESK_CLOSEGUARD=1 — грязная панель: win.close() уводит main
+      //     в модальный диалог и БЛОКИРУЕТ процесс (следующих строк лога нет,
+      //     процесс жив) — скрипт снимает его по таймауту;
+      //  B) + DIFFDESK_CLOSEGUARD_CLEAN=1 — чистая панель: win.close()
+      //     закрывает окно сразу, процесс завершается сам.
+      if (process.env.DIFFDESK_CLOSEGUARD_CLEAN) {
+        console.log('CLOSEGUARD clean dirty:', await win.webContents.executeJavaScript('isDirty()'));
+        console.log('CLOSEGUARD clean close-requested');
+        win.close();   // диалога быть не должно — выход сам по себе
+        return;
+      }
+      const dirty0 = await win.webContents.executeJavaScript(`
+        (() => {
+          document.getElementById('left-input').value = 'unsaved edit';
+          document.getElementById('left-input').dispatchEvent(new Event('input'));
+          return isDirty();
+        })()
+      `);
+      console.log('CLOSEGUARD dirty:', dirty0);
+      console.log('CLOSEGUARD close-requested');
+      win.close();     // main заблокируется модальным диалогом — строк
+      return;          // после этой не будет, это и есть PASS-A извне
     }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());

@@ -24,12 +24,12 @@ for (const [ta, tb, name] of sizes) {
   let t1 = process.hrtime.bigint();
   console.log(`${name}: первый проход ${Number(t1 - t0) / 1e6} мс, блоков=${r.blocks.length}, moved=${r.blocks.filter(x => x.movedTo).length}`);
   t0 = process.hrtime.bigint();
-  r = computeView(ta, tb, {});
+  computeView(ta, tb, {});
   t1 = process.hrtime.bigint();
   console.log(`${name}: второй проход ${Number(t1 - t0) / 1e6} мс`);
   // вариант без moved-детектора
   t0 = process.hrtime.bigint();
-  r = computeView(ta, tb, { detectMoves: false });
+  computeView(ta, tb, { detectMoves: false });
   t1 = process.hrtime.bigint();
   console.log(`${name}: без детектора перемещений ${Number(t1 - t0) / 1e6} мс`);
 }
