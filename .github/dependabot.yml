@@ -1,0 +1,17 @@
+# Dependabot: еженедельные обновления зависимостей (npm).
+# Алерты безопасности включаются отдельно в настройках репозитория:
+# Settings → Code security and analysis → Dependabot alerts.
+# Все зависимости проекта — dev (electron, electron-builder), поэтому
+# группируем их в один PR, чтобы не плодить шум.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: "development"
+    commit-message:
+      prefix: "chore(deps)"
