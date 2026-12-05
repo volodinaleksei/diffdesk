@@ -13,7 +13,7 @@ const sideEls = { left: L, right: Rt };
 const state = {
   left:  { lines: [], filePath: null, dirty: false },
   right: { lines: [], filePath: null, dirty: false },
-  files: { left: null, right: null },
+  files: { left: null, right: null },   // { path, dirty, eol } — eol: 'lf' | 'crlf' (стиль файла)
   blocks: [],      // [{ id, lFrom,lCount, rFrom,rCount }, ...] — координаты в lines[]
   cur: -1,
   diffType: 'word',
@@ -25,10 +25,6 @@ const state = {
 // ---------- сборка представления (движок — в engine.js) ----------
 // esc определён в engine.js (общая область скриптов рендерера)
 
-// Порог «текст большой»: при таком числе изменённых токенок переключаемся на
-// line-режим автоматически, иначе word-поддиффы по всем блокам морозят UI.
-const BIG_CHANGED_TOKENS = 250_000;
-
 function engineOpts() {
   return { diffType: state.diffType, ignoreCase: state.ignoreCase, ignoreSpace: state.ignoreSpace };
 }
@@ -38,18 +34,6 @@ function computeView() {
   state.blocks = res.blocks;
   return res.rows;
 }
-
-// Оценка объёма изменённого содержимого (для сообщений/отладки).
-function estimateChangedTokens(rows) {
-  let sum = 0;
-  for (const row of rows) {
-    if (row.blockId === null) continue;
-    if (row.l) sum += row.l.html.length;
-    if (row.r) sum += row.r.html.length;
-  }
-  return sum;
-}
-void estimateChangedTokens;
 
 // ---------- рендер ----------
 function render() {
@@ -723,6 +707,19 @@ function normalizeNewlines(t) {
   return t.replace(/\r\n|\n\r|\r|\n/g, '\n');
 }
 
+// EOL исходного текста (ДО нормализации): открытый на Windows CRLF-файл при
+// сохранении должен остаться CRLF, а не молча перезаливаться в LF. Стиль
+// берём по первому переводу строки (в середине могут быть случайные \r).
+// «Сохранить как» в новый путь наследует стиль панели; новый набранный текст
+// без файла — LF.
+function detectEol(text) {
+  const m = text.match(/\r\n|\n|\r/);
+  return m && m[0] === '\r\n' ? 'crlf' : 'lf';
+}
+function eolJoin(side) {
+  return state.files[side] && state.files[side].eol === 'crlf' ? '\r\n' : '\n';
+}
+
 // ---------- события ввода ----------
 function onInput(side) {
   histType(side, () => {
@@ -845,7 +842,7 @@ async function loadTextInto(side, text, filePath) {
     // уступить кадр, чтобы индикатор отрисовался до split/join на мегабайтах
     await new Promise((r) => setTimeout(r, 0));
     histApply(() => {
-      state.files[side] = { path: filePath, dirty: false };
+      state.files[side] = { path: filePath, dirty: false, eol: detectEol(text) };
       setLines(side, normalizeNewlines(text).split('\n'));
       sideEls[side].path.textContent = filePath || '';
     });
@@ -864,9 +861,10 @@ async function openFile(side) {
 async function saveFile(side, saveAs) {
   const f = state.files[side];
   try {
-    const target = await window.api.saveFile(f && f.path, state[side].lines.join('\n'), saveAs || !f);
+    // eolJoin: сохраняем в стиле исходного файла (CRLF остаётся CRLF)
+    const target = await window.api.saveFile(f && f.path, state[side].lines.join(eolJoin(side)), saveAs || !f);
     if (!target) return;
-    state.files[side] = { path: target, dirty: false };
+    state.files[side] = { path: target, dirty: false, eol: (f && f.eol) || 'lf' };
     sideEls[side].path.textContent = target;
     status(`Сохранён ${target}`);
   } catch (err) { status('Ошибка: ' + err.message); }
@@ -989,6 +987,7 @@ document.addEventListener('keydown', (e) => {
   const alt = e.altKey;
   if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); openFile(document.activeElement === Rt.input ? 'right' : 'left'); }
   else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteFromClipboard(document.activeElement === Rt.input ? 'right' : 'left'); }
+  else if (ctrl && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveFile(document.activeElement === Rt.input ? 'right' : 'left', true); } // «Сохранить как»
   else if (ctrl && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveFile(document.activeElement === Rt.input ? 'right' : 'left', false); }
   else if (alt && e.key === 'ArrowDown') { e.preventDefault(); gotoDiff(+1); }
   else if (alt && e.key === 'ArrowUp') { e.preventDefault(); gotoDiff(-1); }

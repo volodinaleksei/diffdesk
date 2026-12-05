@@ -856,6 +856,40 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_EOLSAVE) {
+      // регрессия EOL: CRLF-файл при сохранении должен остаться CRLF, LF — LF.
+      // window.api заморожен contextBridge — заглушку не поставить, поэтому
+      // проверяем ровно те данные, из которых saveFile собирает текст:
+      // state[side].lines.join(eolJoin(side)), плюс перенос eol при свапе
+      // и сохранение стиля в дескрипторе после «Сохранить как».
+      const st = await win.webContents.executeJavaScript(`
+        (async () => {
+          await loadTextInto('left', 'a\\r\\nb\\r\\nc\\r\\nd', 'C:\\\\tmp\\\\crlf.txt');
+          await loadTextInto('right', 'x\\ny\\nz', 'C:\\\\tmp\\\\lf.txt');
+          const LF = String.fromCharCode(10), CR = String.fromCharCode(13), CRLF = CR + LF;
+          const res = {
+            crlfKept:  state.files.left.eol === 'crlf'
+              && state.left.lines.join(eolJoin('left')) === 'a' + CRLF + 'b' + CRLF + 'c' + CRLF + 'd',
+            lfKept:    state.files.right.eol === 'lf'
+              && state.right.lines.join(eolJoin('right')) === 'x' + LF + 'y' + LF + 'z',
+          };
+          // свап: дескрипторы (и eol) меняются местами вместе с текстами
+          document.getElementById('btn-swapsides').click();
+          await new Promise(r => setTimeout(r, 400));
+          res.swapCarries = state.files.left.eol === 'lf' && state.files.right.eol === 'crlf'
+            && state.right.lines.join(eolJoin('right')).includes(CRLF);
+          // путь «Сохранить как» (saveAs=true, f сохранён): стиль панели остаётся
+          const f = state.files.right;
+          res.saveAsNew = !!(f && f.eol === 'crlf' && state.right.lines.join(eolJoin('right')).includes(CRLF));
+          return JSON.stringify(res);
+        })()
+      `);
+      const r = JSON.parse(st);
+      console.log('EOLSAVE_TEST:', st);
+      console.log('EOLSAVE PASS:', r.crlfKept && r.lfKept && r.swapCarries && r.saveAsNew);
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

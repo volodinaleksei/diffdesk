@@ -21,7 +21,9 @@
   --em-ins-bg: rgba(29, 74, 43, .75);
   --em-mod-bg: rgba(74, 58, 30, .75);
   --em-mv-bg: rgba(29, 58, 85, .75);
-  --gutter-fg: #565a66;
+  /* контраст к --panel ≈ 4.3:1 (WCAG): #565a66 давал 2.2:1 — номера были
+     почти невидимы; тот же цвет, что в светлой теме (3.5:1 там) */
+  --gutter-fg: #858a93;
   --apply-bg: #223047;
   --spinner-track: #2b3a55;
   --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
