@@ -202,6 +202,8 @@ function syncScroll(y) {
   if (clamped !== y) syncScroll(clamped);  // подтянуть всех к доступному пределу
 }
 let lastWheelT = 0;   // момент последнего wheel: признак пользовательского скролла
+let revealGuardUntil = 0; // скролл-гвард: момент, до которого гасим автодокрутку
+// (механика и полное описание — в блоке «reveal-guard» ниже)
 window.addEventListener('wheel', (e) => {
   lastWheelT = performance.now();
   revealGuardUntil = 0;   // пользователь взял скролл в свои руки
@@ -225,7 +227,6 @@ window.addEventListener('wheel', (e) => {
 // ничего не листает. Guard включается ТОЛЬКО на этом пути (клик-в-панель),
 // гаснет при первом wheel (пользовательский скролл) или mousedown (захват
 // скроллбара). Программные скроллы вне этого пути guard не трогает.
-let revealGuardUntil = 0;
 function guardRevealScroll(y) {
   const now = performance.now();
   if (now >= revealGuardUntil || now - lastWheelT <= 250) return false;
