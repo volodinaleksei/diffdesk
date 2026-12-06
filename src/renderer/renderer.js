@@ -94,6 +94,7 @@ function renderWith(rows) {
 
   updateCounter();
   syncHeights();
+  markSearchLines();
   // восстановить позицию ПОСЛЕ перетирания (браузер клампит к новой длине контента)
   if (keepL) syncScroll(keepL);
   else if (keepR) syncScroll(keepR);
@@ -519,6 +520,7 @@ function renderEditMarks() {
   };
   build('left', L);
   build('right', Rt);
+  markSearchLines();
 }
 
 // Номера для edit-режима: mirror-слой с теми же стилями переноса, что и
@@ -573,12 +575,14 @@ function histApply(fn) {
   if (hist.stack.length > HIST_MAX) hist.stack.shift();
   hist.pos = hist.stack.length - 1;
   hist.lastTypeSide = null;
+  updateDirtyIndicators();
 }
 function histType(side, fn) {
   const now = Date.now();
   if (hist.lastTypeSide === side && now - hist.lastTypeT < 3000 && hist.pos >= 0) {
     fn();
     hist.stack[hist.pos] = snapshot();              // дозаписываем пачку печати
+    updateDirtyIndicators();
   } else {
     histApply(fn);
     hist.lastTypeSide = side;
@@ -596,6 +600,7 @@ function histRestore(s) {
   Rt.path.textContent = (state.files.right && state.files.right.path) || '';
   state.cur = -1;
   refreshDiffView(true);
+  updateDirtyIndicators();
 }
 function canUndo() { return hist.pos > 0; }
 function canRedo() { return hist.pos >= 0 && hist.pos < hist.stack.length - 1; }
@@ -735,6 +740,16 @@ function sideDirty(side) {
   return false;
 }
 function isDirty() { return sideDirty('left') || sideDirty('right'); }
+// визуализация «грязности»: точка у метки файла + ● в заголовке окна —
+// без этого несохранённые правки не отличить от чистых на глаз
+function updateDirtyIndicators() {
+  for (const side of ['left', 'right']) {
+    const d = sideDirty(side);
+    if (state.files[side]) state.files[side].dirty = d;
+    sideEls[side].path.classList.toggle('dirty', d);
+  }
+  document.title = (isDirty() ? '● ' : '') + 'DiffDesk';
+}
 // контракт для main.js: закрытие окна спрашивает isDirty() через
 // executeJavaScript (см. dirty-guard в main.js)
 window.isDirty = isDirty;
@@ -895,6 +910,7 @@ async function saveFile(side, saveAs) {
     // записанное = эталонное: панель чистая
     state[side].savedLines = state[side].lines.slice();
     sideEls[side].path.textContent = target;
+    updateDirtyIndicators();
     statusMsg(`Сохранён ${target}`);
   } catch (err) { statusMsg('Ошибка: ' + err.message); }
 }
@@ -1013,6 +1029,145 @@ themeSel.addEventListener('change', () => {
 if (sysScheme.addEventListener) sysScheme.addEventListener('change', applyTheme);
 else sysScheme.addListener(applyTheme); // старые Chromium
 
+// ---------- поиск по тексту (Ctrl+F) ----------
+// Ищем ПО СТРОКАМ в тексте обеих панелей (без учёта регистра): отмечаем
+// строки в обоих режимах (diff-слой и фоновые отметки edit-режима — оба
+// перечитывают searchMatches при перерисовке), счётчик в шапке, Enter /
+// Shift+Enter — следующее/предыдущее совпадение, Esc — сброс.
+let searchQ = '';
+let searchMatches = [];   // [{ side, line }] — в порядке: левый файл, затем правый
+let searchCur = -1;
+const searchInput = $('search-input');
+const searchCountEl = $('search-count');
+let searchTimer = null;
+
+function computeSearchMatches(q) {
+  const lower = q.toLowerCase();
+  const m = [];
+  for (const side of ['left', 'right']) {
+    state[side].lines.forEach((l, i) => {
+      if (l.toLowerCase().includes(lower)) m.push({ side, line: i });
+    });
+  }
+  return m;
+}
+function refreshSearchState() {
+  if (!searchQ) return;
+  // текст мог измениться с момента последнего ввода запроса — пересчитываем
+  searchMatches = computeSearchMatches(searchQ);
+  if (searchCur >= searchMatches.length) searchCur = searchMatches.length ? searchMatches.length - 1 : -1;
+  updateSearchCount();
+}
+function markSearchLines() {
+  refreshSearchState();
+  // сброс старых отметок в обеих панелях
+  for (const els of [L, Rt]) {
+    els.view.querySelectorAll('.line.search-hit, .line.search-current').forEach((e) => e.classList.remove('search-hit', 'search-current'));
+  }
+  if (!searchMatches.length) return;
+  const cur = searchCur >= 0 ? searchMatches[searchCur] : null;
+  // номера совпавших строк по сторонам (searchMatches строится левой
+  // стороной целиком, затем правой — плоский индекс несовпадет с li)
+  const bySide = new Map();
+  for (const mt of searchMatches) {
+    if (!bySide.has(mt.side)) bySide.set(mt.side, new Set());
+    bySide.get(mt.side).add(mt.line);
+  }
+  for (const side of ['left', 'right']) {
+    const set = bySide.get(side);
+    if (!set) continue;
+    const els = sideEls[side];
+    let li = 0;
+    for (const child of els.view.children) {
+      if (child.classList.contains('ph')) continue;   // заглушка = не строка
+      if (set.has(li)) {
+        child.classList.add('search-hit');
+        if (cur && cur.side === side && cur.line === li) child.classList.add('search-current');
+      }
+      li++;
+    }
+  }
+}
+function updateSearchCount() {
+  const n = searchMatches.length;
+  if (searchQ) {
+    searchCountEl.hidden = false;
+    searchCountEl.textContent = n ? (searchCur >= 0 ? `${searchCur + 1}/${n}` : `${n}`) : '0';
+  } else {
+    searchCountEl.hidden = true;
+    searchCountEl.textContent = '';
+  }
+}
+function scrollToLogicalLine(side, line) {
+  const els = sideEls[side];
+  let li = 0;
+  for (const child of els.view.children) {
+    if (!child.classList.contains('ph') && li === line) {
+      const top = child.offsetTop - els.view.clientHeight / 2;
+      syncScroll(Math.max(0, top));
+      return;
+    }
+    if (!child.classList.contains('ph')) li++;
+  }
+}
+function gotoSearchMatch(delta) {
+  if (!searchMatches.length) { statusMsg('Ничего не найдено'); return; }
+  searchCur = (searchCur + delta + searchMatches.length) % searchMatches.length;
+  updateSearchCount();
+  markSearchLines();
+  const mt = searchMatches[searchCur];
+  scrollToLogicalLine(mt.side, mt.line);
+}
+function clearSearch() {
+  searchInput.value = '';
+  searchQ = '';
+  searchMatches = [];
+  searchCur = -1;
+  updateSearchCount();
+  markSearchLines();
+}
+searchInput.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchQ = searchInput.value;
+    searchMatches = computeSearchMatches(searchQ);
+    searchCur = -1;
+    updateSearchCount();
+    markSearchLines();
+  }, 200);
+});
+searchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); gotoSearchMatch(e.shiftKey ? -1 : +1); }
+  else if (e.key === 'Escape') { clearSearch(); searchInput.blur(); }
+});
+
+// ---------- размер шрифта (Ctrl+= / Ctrl+- / Ctrl+0) ----------
+// Зумим только слои с моноширинным 13px (textarea, diffview, gutter,
+// mirror-слой нумерации), не трогая UI-шрифты. Габариты ячеек нумерации —
+// 1.5em, т.е. следуют за font-size сами; LINE_H/scrollSync пересчитываются
+// из computed lineHeight. Размер запоминается в localStorage.
+const BASE_FONT = 13;
+let fontScale = 1;
+try {
+  const fs = parseFloat(localStorage.getItem('diffdesk.fontscale'));
+  if (fs >= 0.7 && fs <= 2.5) fontScale = fs;
+} catch { /* приватный режим */ }
+function applyFontZoom() {
+  const px = (BASE_FONT * fontScale) + 'px';
+  L.input.style.fontSize = px; Rt.input.style.fontSize = px;
+  L.view.style.fontSize = px; Rt.view.style.fontSize = px;
+  L.gutter.style.fontSize = px; Rt.gutter.style.fontSize = px;
+  if (mirrorEl) mirrorEl.style.fontSize = px;
+}
+function zoomFont(delta) {
+  fontScale = Math.min(2.5, Math.max(0.7, Math.round((fontScale + delta) * 100) / 100));
+  try { localStorage.setItem('diffdesk.fontscale', String(fontScale)); } catch { /* без сохранения */ }
+  applyFontZoom();
+  updateWordWrap();   // пересчёт переносов/ширин/нумерации на новом размере
+  statusMsg(`Размер шрифта: ${Math.round(fontScale * 100)}%`);
+}
+applyFontZoom();
+
 // ---------- горячие клавиши ----------
 document.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
@@ -1025,15 +1180,34 @@ document.addEventListener('keydown', (e) => {
   else if (alt && e.key === 'ArrowUp') { e.preventDefault(); gotoDiff(-1); }
   else if (alt && e.key === 'ArrowRight') { e.preventDefault(); if (state.cur >= 0 && state.blocks[state.cur]) acceptBlock(state.blocks[state.cur].id, 'to-right'); }
   else if (alt && e.key === 'ArrowLeft') { e.preventDefault(); if (state.cur >= 0 && state.blocks[state.cur]) acceptBlock(state.blocks[state.cur].id, 'to-left'); }
+  else if (ctrl && e.key.toLowerCase() === 'f') { e.preventDefault(); searchInput.focus(); searchInput.select(); }
+  else if (ctrl && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomFont(0.1); }
+  else if (ctrl && e.key === '-') { e.preventDefault(); zoomFont(-0.1); }
+  else if (ctrl && e.key === '0') { e.preventDefault(); fontScale = 1; try { localStorage.setItem('diffdesk.fontscale', '1'); } catch { /* без сохранения */ } applyFontZoom(); updateWordWrap(); statusMsg('Размер шрифта: 100%'); }
   else if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); appUndo(); }
   else if (ctrl && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y')) { e.preventDefault(); appRedo(); }
 });
 
-// drag&drop файлов на панель
+// drag&drop файлов на панель: пунктирная подсветка цели, пока файл
+// надвинули (dragenter/dragleave считаются парно — внутри панели
+// входы/выходы по дочерним узлам гасят подсветку раньше времени)
 [['left', $('pane-left')], ['right', $('pane-right')]].forEach(([side, el]) => {
+  let dragDepth = 0;
+  const setDrop = (on) => el.classList.toggle('drop-target', on);
   el.addEventListener('dragover', (e) => e.preventDefault());
+  el.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    dragDepth++;
+    setDrop(true);
+  });
+  el.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) setDrop(false);
+  });
   el.addEventListener('drop', async (e) => {
     e.preventDefault();
+    dragDepth = 0;
+    setDrop(false);
     const f = e.dataTransfer.files[0];
     if (!f) return;
     if (f.size > 10 * 1024 * 1024) { statusMsg('Файл больше 10 МБ'); return; }
@@ -1127,6 +1301,7 @@ window.api.onMenuAction(async (action, side) => {
       sideEls[side].path.textContent = '';
       state.cur = -1;
       refreshDiffView();
+      updateDirtyIndicators();
       statusMsg(side === 'left' ? 'Левая панель очищена' : 'Правая панель очищена');
       break;
     }
@@ -1144,4 +1319,5 @@ if (!state.wordWrap) {
   L.input.closest('.edit-wrap').classList.add('hnowrap');
   Rt.input.closest('.edit-wrap').classList.add('hnowrap');
 }
+updateDirtyIndicators();
 refreshDiffView();

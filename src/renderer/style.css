@@ -21,6 +21,9 @@
   --em-ins-bg: rgba(29, 74, 43, .75);
   --em-mod-bg: rgba(74, 58, 30, .75);
   --em-mv-bg: rgba(29, 58, 85, .75);
+  /* placeholder'ы на --bg: #8b8f9a даёт 5.1:1 (тёмная) / #5f6570 — 5.3:1
+     (светлая); --muted в светлой теме даёт только 4.49:1 (ниже AA) */
+  --placeholder: #8b8f9a;
   /* контраст к --panel ≈ 4.3:1 (WCAG): #565a66 давал 2.2:1 — номера были
      почти невидимы; тот же цвет, что в светлой теме (3.5:1 там) */
   --gutter-fg: #858a93;
@@ -52,6 +55,7 @@
   --em-ins-bg: rgba(200, 235, 212, .8);
   --em-mod-bg: rgba(240, 217, 160, .65);
   --em-mv-bg: rgba(205, 226, 248, .8);
+  --placeholder: #5f6570;
   --gutter-fg: #858a93;
   --apply-bg: #e6eefb;
   --spinner-track: #b9cbe8;
@@ -72,6 +76,9 @@ header, footer {
   flex: none;
   position: relative;
 }
+/* узкое окно (minWidth 900px): кнопки переносятся на вторую строку,
+   а не режутся — при фиксированной раскладке шапка ~1010px */
+header { flex-wrap: wrap; }
 footer { border-bottom: none; border-top: 1px solid var(--border); color: var(--muted); }
 /* навигация по отличиям — ровно по центру окна, независимо от ширины
    содержимого слева/справа (флекс-спейсеры центровали бы только при равных
@@ -95,6 +102,29 @@ button.mini { padding: 2px 8px; font-size: 12px; }
 button.accept-col { color: var(--ins-fg); }
 .opt { color: var(--muted); font-size: 12px; user-select: none; white-space: nowrap; }
 #diff-counter { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 52px; text-align: center; }
+/* placeholder'ы: UA-цвет #757575 в тёмной теме даёт 3.2:1 (ниже WCAG AA),
+   а --muted в светлой — 4.49:1 (чуть ниже); --placeholder: 5.1 / 5.3:1 */
+input::placeholder, textarea::placeholder { color: var(--placeholder); }
+/* поиск по тексту (Ctrl+F) */
+.search {
+  width: 170px; padding: 4px 8px;
+  font: 12px var(--mono);
+  background: var(--panel2); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 5px;
+}
+.search:focus { border-color: var(--accent); outline: none; }
+.search-count {
+  font-size: 11px; color: var(--muted); min-width: 36px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.search-count[hidden] { display: none; }
+/* отметки поиска: inset-контур — не перекрывает фон строки (ins/del/ph) */
+.diffview .line.search-hit { box-shadow: inset 0 0 0 1px var(--accent); }
+.diffview .line.search-current { box-shadow: inset 0 0 0 2px var(--accent); }
+/* подсветка цели при перетаскивании файла на панель */
+.pane.drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; }
+/* несохранённые правки: точка у метки файла */
+.file-label.dirty::after { content: " ●"; color: var(--accent); font-size: 10px; }
 
 main { flex: 1; display: flex; min-height: 0; }
 .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
