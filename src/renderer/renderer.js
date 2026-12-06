@@ -402,13 +402,13 @@ function refreshDiffView(immediate) {
   refreshTimer = setTimeout(run, 250);
 }
 async function doRefresh(force) {
-  const haveBoth = state.left.lines.length || state.right.lines.length;
-  if (!haveBoth || (anyEditing() && !force)) {
+  const hasText = state.left.lines.length || state.right.lines.length;
+  if (!hasText || (anyEditing() && !force)) {
     setMode('left', 'edit'); setMode('right', 'edit');
     renderPlain();
     // счётчик отличий должен отражать реальность даже в режиме правки:
     // пересчитываем блоки без отрисовки diff-слоя
-    if (haveBoth && !state._counting) {
+    if (hasText && !state._counting) {
       state._counting = true;
       try {
         const quick = window.DiffEngine.computeView(
