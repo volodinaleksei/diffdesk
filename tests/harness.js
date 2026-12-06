@@ -57,7 +57,7 @@ function attach(win) {
           const rightLines = leftLines.slice();
           const moved = rightLines.splice(100, 30);
           rightLines.splice(900, 0, ...moved);
-          for (let i = 0; i < rightLines.length; i++) if (i % 10 === 3) rightLines[i] = rightLines[i] + ' <!-- v2 -->';
+          for (let i = 0; i < rightLines.length; i++) if (i % 2 === 1) rightLines[i] = rightLines[i] + ' <!-- v2 -->';
           const t0 = performance.now();
           const li = document.getElementById('left-input');
           const ri = document.getElementById('right-input');
@@ -76,6 +76,9 @@ function attach(win) {
         busy: !document.getElementById('busy-indicator').hidden,
         status: document.getElementById('status').textContent,
         renderedLines: document.querySelectorAll('#left-view .line').length,
+        autoLineMode: state.autoLineMode,
+        autoBadgeVisible: !document.getElementById('auto-line-badge').hidden,
+        autoBadgeRect: (() => { const r = document.getElementById('auto-line-badge').getBoundingClientRect(); const d = getComputedStyle(document.getElementById('auto-line-badge')).display; return { w: Math.round(r.width), h: Math.round(r.height), display: d }; })(),
       })`);
       console.log('BIG_TEST:', JSON.stringify({ inputLines: bigResult.left }), st);
     }

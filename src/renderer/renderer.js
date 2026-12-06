@@ -19,6 +19,7 @@ const state = {
   blocks: [],      // [{ id, lFrom,lCount, rFrom,rCount }, ...] — координаты в lines[]
   cur: -1,
   diffType: 'word',
+  autoLineMode: false, // true — движок сам переключился на построчное (см. doRefresh)
   ignoreCase: false,
   ignoreSpace: false,
   wordWrap: true,    // true = перенос длинных строк; false = ползунок (чекбокс «перенос»)
@@ -435,7 +436,7 @@ async function doRefresh(force) {
       if (seq !== refreshSeq) return;
       const changedLines = quick.blocks.reduce((s, b) => s + Math.max(b.lCount, b.rCount), 0);
       if (changedLines > 600) {
-        state.autoLineMode = true;
+        setAutoLineMode(true);
         rows = quick.rows;
         state.blocks = quick.blocks;
         applyRows(rows);
@@ -443,7 +444,7 @@ async function doRefresh(force) {
         return;
       }
     }
-    state.autoLineMode = false;
+    setAutoLineMode(false);
     rows = computeView();
     if (seq !== refreshSeq) return;
     applyRows(rows);
@@ -947,6 +948,20 @@ function setBusy(on, msg) {
     document.body.classList.remove('busy');
   }
   if (on && msg) statusMsg(msg);
+}
+
+// Авто-построчный режим: при большом числе отличий (>600 строк) движок сам
+// переключается на построчное сравнение (doRefresh). state.autoLineMode —
+// источник истины, но его надо ещё и показывать: бейдж «авто» рядом с
+// селектором типа и подсказка в title. Иначе селектор молча показывает
+// выбранный (неактуальный) режим, а о переключении говорит лишь временное
+// сообщение в статус-баре.
+function setAutoLineMode(on) {
+  state.autoLineMode = on;
+  $('auto-line-badge').hidden = !on;
+  $('diff-type').title = on
+    ? 'Автоматически: построчный, >600 отличающихся строк'
+    : 'Тип сравнения';
 }
 
 // ---------- кнопки шапки ----------

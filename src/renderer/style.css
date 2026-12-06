@@ -118,6 +118,13 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
   font-variant-numeric: tabular-nums;
 }
 .search-count[hidden] { display: none; }
+/* индикатор авто-построчного режима (state.autoLineMode): виден, когда движок
+   сам переключился на построчное сравнение из-за большого объёма правок;
+   по умолчанию скрыт (атрибут hidden). Цвет/рамка — как у бейджей переноса. */
+.auto-line-badge {
+  font-size: 11px; color: var(--accent); user-select: none; white-space: nowrap;
+  border: 1px solid var(--badge-border); border-radius: 8px; padding: 0 6px;
+}
 /* отметки поиска: inset-контур — не перекрывает фон строки (ins/del/ph) */
 .diffview .line.search-hit { box-shadow: inset 0 0 0 1px var(--accent); }
 .diffview .line.search-current { box-shadow: inset 0 0 0 2px var(--accent); }
