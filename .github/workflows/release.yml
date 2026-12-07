@@ -1,0 +1,86 @@
+# Release: по тегу v* (или вручную, workflow_dispatch) собирает Windows-
+# сборку (NSIS-инсталлятор + portable) на windows-latest и публикует
+# артефакты в GitHub Release. Сначала — гейт: тесты движка, линт, audit.
+# Версия релиза берётся из тега (v<версия>); при ручном запуске — из
+# input `version`, а при его отсутствии — из package.json. package.json
+# синхронизируется с версией, чтобы артефакт всегда соответствовал релизу.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия релиза (по умолчанию: из тега, иначе из package.json)'
+        required: false
+        default: ''
+        type: string
+permissions:
+  contents: write
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: npm ci
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Тесты движка
+        run: npm test
+      - name: ESLint
+        run: npm run lint
+      - name: 'npm audit (fail на critical)'
+        run: npm audit --audit-level=critical
+  build:
+    needs: gate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Определить версию релиза
+        shell: bash
+        run: |
+          INPUT_VERSION="${{ github.event.inputs.version || '' }}"
+          if [ -n "$INPUT_VERSION" ]; then
+            APP_VERSION="$INPUT_VERSION"
+          elif [ -n "${GITHUB_REF_NAME}" ] && [[ "$GITHUB_REF_NAME" =~ ^v ]]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            APP_VERSION="$(node -p "require('./package.json').version")"
+          fi
+          APP_VERSION="${APP_VERSION#v}"
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "Собираем версию: $APP_VERSION"
+      - name: Синхронизировать версию в package.json
+        shell: bash
+        run: npm pkg set version="$APP_VERSION"
+      - name: 'npm ci (с бинарником Electron)'
+        run: npm ci
+      - name: 'Сборка Windows (NSIS + portable)'
+        run: npm run dist
+      - name: 'Убедиться, что тег v<версия> существует'
+        shell: bash
+        run: |
+          TAG="v${APP_VERSION}"
+          if [ "${GITHUB_REF_NAME}" != "$TAG" ]; then
+            git tag -f "$TAG"
+            git push --force origin "$TAG"
+            echo "Тег $TAG создан на HEAD"
+          fi
+      - name: 'Публикация в GitHub Release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

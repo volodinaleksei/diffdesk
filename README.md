@@ -149,6 +149,19 @@ npm run dist
 Результат — в `dist/`: portable .exe и NSIS-установщик (настройки в
 package.json → "build").
 
+## Релиз
+
+Автоматически, через `.github/workflows/release.yml`: назначьте тег
+`v<версия>` (например, `git tag -a v0.2.0 -m "Release 0.2.0" && git push
+origin v0.2.0`) — workflow соберёт Windows-сборку (NSIS-инсталлятор +
+portable .exe) на Windows-раннере и опубликует артефакты в GitHub
+Release. То же можно запустить вручную (workflow_dispatch, Actions →
+release) — тогда версию можно указать в input `version`, иначе она
+взята из package.json. Версия релиза берётся из тега; версия в
+package.json синхронизируется с ней автоматически, поэтому артефакт
+всегда соответствует релизу. Перед сборкой проходит гейт: тесты
+движка, линт и npm audit (как в test.yml).
+
 ## Ограничения текущей версии
 
 - Файлы до 10 МБ, только текстовые
