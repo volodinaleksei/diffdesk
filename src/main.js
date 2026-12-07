@@ -82,6 +82,11 @@ function createWindow() {
   });
 }
 
+// AppUserModelID: на Windows уведомления, быстрые действия и группировка
+// в панели задач работают по этому логическому имени, а не по exe.
+// Имя совпадает с build.appId в package.json (electron-builder).
+app.setAppUserModelId('ru.mage.diffdesk');
+
 // Single instance: повторный запуск приложения не открывает второе окно.
 // Если lock не получен — процесс тихо завершается; если получен — при
 // 'second-instance' существующее окно восстанавливается и получает фокус.
