@@ -26,6 +26,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // изоляция renderer-процесса от OS: preload работает в sandbox и
+      // имеет доступ только к require('electron') (contextBridge/ipcRenderer)
+      sandbox: true,
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
