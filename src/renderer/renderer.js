@@ -1111,6 +1111,9 @@ else sysScheme.addListener(applyTheme); // старые Chromium
 let searchQ = '';
 let searchMatches = [];   // [{ side, line }] — в порядке: левый файл, затем правый
 let searchCur = -1;
+let searchCase = false;   // учёт регистра (Aa)
+let searchRegex = false;  // регулярные выражения (.*)
+let searchInvalid = false; // true — regex не скомпилировался, запрос некорректен
 const searchInput = $('search-input');
 const searchCountEl = $('search-count');
 let searchTimer = null;
@@ -1130,20 +1133,39 @@ function lowerLines(side) {
   }
   return c.lower;
 }
-function computeSearchMatches(q) {
-  const lower = q.toLowerCase();
+function computeSearchMatches(q, caseSensitive, useRegex) {
   const m = [];
-  for (const side of ['left', 'right']) {
-    lowerLines(side).forEach((l, i) => {
-      if (l.includes(lower)) m.push({ side, line: i });
-    });
+  if (useRegex) {
+    // regex-режим: работаем по ИСХОДНЫМ строкам — регистр обрабатывает
+    // флаг regex, кэш нижнего регистра не нужен. Флаг g НЕ ставим: тогда
+    // test() без состояния (lastIndex не накапливается между строками).
+    let re;
+    try { re = new RegExp(q, caseSensitive ? '' : 'i'); }
+    catch { return { matches: [], invalid: true }; }
+    for (const side of ['left', 'right']) {
+      state[side].lines.forEach((l, i) => {
+        if (re.test(l)) m.push({ side, line: i });
+      });
+    }
+  } else {
+    // substring-режим: кэш нижнего регистра (lowerLines) работает только в
+    // case-insensitive; в case-sensitive ищем по исходным строкам.
+    const needle = caseSensitive ? q : q.toLowerCase();
+    for (const side of ['left', 'right']) {
+      const lines = caseSensitive ? state[side].lines : lowerLines(side);
+      lines.forEach((l, i) => {
+        if (l.includes(needle)) m.push({ side, line: i });
+      });
+    }
   }
-  return m;
+  return { matches: m, invalid: false };
 }
 function refreshSearchState() {
   if (!searchQ) return;
   // текст мог измениться с момента последнего ввода запроса — пересчитываем
-  searchMatches = computeSearchMatches(searchQ);
+  const r = computeSearchMatches(searchQ, searchCase, searchRegex);
+  searchMatches = r.matches;
+  searchInvalid = r.invalid;
   if (searchCur >= searchMatches.length) searchCur = searchMatches.length ? searchMatches.length - 1 : -1;
   updateSearchCount();
 }
@@ -1181,7 +1203,11 @@ function updateSearchCount() {
   const n = searchMatches.length;
   if (searchQ) {
     searchCountEl.hidden = false;
-    searchCountEl.textContent = n ? (searchCur >= 0 ? `${searchCur + 1}/${n}` : `${n}`) : '0';
+    if (searchInvalid) {
+      searchCountEl.textContent = 'некорр. regex';
+    } else {
+      searchCountEl.textContent = n ? (searchCur >= 0 ? `${searchCur + 1}/${n}` : `${n}`) : '0';
+    }
   } else {
     searchCountEl.hidden = true;
     searchCountEl.textContent = '';
@@ -1219,7 +1245,9 @@ searchInput.addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     searchQ = searchInput.value;
-    searchMatches = computeSearchMatches(searchQ);
+    const r = computeSearchMatches(searchQ, searchCase, searchRegex);
+    searchMatches = r.matches;
+    searchInvalid = r.invalid;
     searchCur = -1;
     updateSearchCount();
     markSearchLines();
@@ -1228,6 +1256,33 @@ searchInput.addEventListener('input', () => {
 searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); gotoSearchMatch(e.shiftKey ? -1 : +1); }
   else if (e.key === 'Escape') { clearSearch(); searchInput.blur(); }
+});
+// переключатели «Учёт регистра (Aa)» / «Регулярные выражения (.)»:
+// мгновенный перезапуск поиска БЕЗ дебаунса (как input-слушатель, но сразу):
+// пересчёт searchMatches/searchInvalid + счётчик + отметки строк.
+const searchCaseBtn = $('search-case');
+const searchRegexBtn = $('search-regex');
+function rerunSearch() {
+  const r = computeSearchMatches(searchQ, searchCase, searchRegex);
+  searchMatches = r.matches;
+  searchInvalid = r.invalid;
+  searchCur = -1;
+  updateSearchCount();
+  markSearchLines();
+}
+searchCaseBtn.addEventListener('click', () => {
+  searchCase = !searchCase;
+  searchCaseBtn.setAttribute('aria-pressed', String(searchCase));
+  searchCaseBtn.classList.toggle('on', searchCase);
+  rerunSearch();
+});
+searchRegexBtn.addEventListener('click', () => {
+  searchRegex = !searchRegex;
+  searchRegexBtn.setAttribute('aria-pressed', String(searchRegex));
+  searchRegexBtn.classList.toggle('on', searchRegex);
+  // подсказка в поле при включении/выключении regex
+  searchInput.placeholder = searchRegex ? 'Regex… (Ctrl+F)' : 'Поиск… (Ctrl+F)';
+  rerunSearch();
 });
 
 // ---------- размер шрифта (Ctrl+= / Ctrl+- / Ctrl+0) ----------

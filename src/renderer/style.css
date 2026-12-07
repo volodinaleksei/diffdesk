@@ -118,6 +118,15 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
   font-variant-numeric: tabular-nums;
 }
 .search-count[hidden] { display: none; }
+/* переключатели поиска «Aa» (учёт регистра) / «.*» (regex): компактные
+   кнопки рядом с полем поиска, в стиле .search/.opt; .on — активное
+   состояние (акцентный фон), :focus-visible — для клавиатурной навигации */
+.search-opt {
+  padding: 4px 7px; font: 12px var(--mono); color: var(--muted); line-height: 1;
+}
+.search-opt:hover { border-color: var(--accent); }
+.search-opt.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.search-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* индикатор авто-построчного режима (state.autoLineMode): виден, когда движок
    сам переключился на построчное сравнение из-за большого объёма правок;
    по умолчанию скрыт (атрибут hidden). Цвет/рамка — как у бейджей переноса. */

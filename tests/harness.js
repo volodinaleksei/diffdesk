@@ -1072,6 +1072,92 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_SEARCHOPTS) {
+      // Опции поиска: «учёт регистра» (Aa) и «регулярные выражения» (.*).
+      // Файлы с известным текстом: строки Foo/foo/bar + строка, попадающая
+      // под regex f.*r. Проверяем последовательно:
+      //   1) по умолчанию (case-insensitive) «foo» → Foo И foo → > 1 совпадения;
+      //   2) включаем «учёт регистра» → «foo» (нижний) больше не находит Foo —
+      //      совпадений стало меньше;
+      //   3) выкл. регистр + включаем regex, запрос «f.*r» → строка f…r найдена;
+      //   4) некорректный regex «(» → searchInvalid + «некорр. regex», UI жив.
+      const soDir = path.join(app.getPath('temp'), 'diffdesk-searchopts');
+      await fs.mkdir(soDir, { recursive: true });
+      const soA = path.join(soDir, 'a.txt');
+      const soB = path.join(soDir, 'b.txt');
+      const soTextA = 'Foo bar\nfoo baz\nbar only\n';
+      const soTextB = 'FOO qux\nbar too\n';
+      await fs.writeFile(soA, soTextA);
+      await fs.writeFile(soB, soTextB);
+      const soLoaded = await win.webContents.executeJavaScript(`
+        (async () => {
+          await loadTextInto('left', ${JSON.stringify(soTextA)}, ${JSON.stringify(soA)});
+          await loadTextInto('right', ${JSON.stringify(soTextB)}, ${JSON.stringify(soB)});
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));   // дебаунс + пересчёт
+      // 1) запрос «foo» по умолчанию (без учёта регистра)
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const el = document.getElementById('search-input');
+          el.value = 'foo';
+          el.dispatchEvent(new Event('input'));
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 400));   // дебаунс поиска 200 мс
+      const ci = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({ n: searchMatches.length, count: document.getElementById("search-count").textContent, hidden: document.getElementById("search-count").hidden })'));
+      // 2) включаем «учёт регистра»: «foo» (нижний) теперь не находит Foo
+      await win.webContents.executeJavaScript(`
+        (() => { document.getElementById('search-case').click(); return true; })()
+      `);
+      await new Promise((r) => setTimeout(r, 400));   // handler кнопки (без дебаунса)
+      const cs = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({ n: searchMatches.length, count: document.getElementById("search-count").textContent })'));
+      // 3) выключаем «учёт регистра» и включаем regex; запрос «f.*r»
+      await win.webContents.executeJavaScript(`
+        (() => {
+          document.getElementById('search-case').click();   // выкл. регистр
+          document.getElementById('search-regex').click();   // вкл. regex
+          const el = document.getElementById('search-input');
+          el.value = 'f.*r';
+          el.dispatchEvent(new Event('input'));
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 400));
+      const rx = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({ n: searchMatches.length, count: document.getElementById("search-count").textContent })'));
+      // 4) некорректный regex «(» → searchInvalid, «некорр. regex», UI жив
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const el = document.getElementById('search-input');
+          el.value = '(';
+          el.dispatchEvent(new Event('input'));
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 400));
+      const bad = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({ invalid: searchInvalid, count: document.getElementById("search-count").textContent, hidden: document.getElementById("search-count").hidden, alive: !!document.getElementById("search-input") })'));
+      const ok = soLoaded === true
+        && ci.n > 1                 // case-insensitive: Foo И foo (и FOO) — > 1
+        && cs.n < ci.n              // с учётом регистра: меньше (только нижний foo)
+        && rx.n >= 1                // regex f.*r: строка f…r найдена
+        && bad.invalid === true     // «(» → searchInvalid
+        && bad.count === 'некорр. regex' && bad.hidden === false
+        && bad.alive === true;      // UI не роняет
+      console.log('SEARCHOPTS PASS:', ok, ok ? '' : '(ci=' + JSON.stringify(ci)
+        + ' cs=' + JSON.stringify(cs) + ' rx=' + JSON.stringify(rx)
+        + ' bad=' + JSON.stringify(bad) + ' loaded=' + soLoaded + ')');
+      const imgSo = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-searchopts-shot.png'), imgSo.toPNG());
+      console.log('SEARCHOPTS_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');
