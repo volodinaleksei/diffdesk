@@ -12,6 +12,7 @@
   "build": {
     "appId": "ru.mage.diffdesk",
     "productName": "DiffDesk",
+    "icon": "assets/icon.ico",
     "win": {
       "target": [
         "portable",
