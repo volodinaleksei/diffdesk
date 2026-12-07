@@ -82,12 +82,27 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
-  createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+// Single instance: повторный запуск приложения не открывает второе окно.
+// Если lock не получен — процесс тихо завершается; если получен — при
+// 'second-instance' существующее окно восстанавливается и получает фокус.
+const gotLock = app.requestSingleInstanceLock();
+if (gotLock) {
+  app.on('second-instance', () => {
+    const wins = BrowserWindow.getAllWindows();
+    if (wins.length === 0) return;
+    const win = wins[wins.length - 1];
+    if (win.isMinimized()) win.restore();
+    win.focus();
   });
-});
+  app.whenReady().then(() => {
+    createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+} else {
+  app.quit();
+}
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 // Контекстное меню панелей: рендерер вызывает при right-click внутри панели,
