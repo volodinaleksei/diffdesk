@@ -137,8 +137,8 @@ function idxFirstRowOfBlock(rows, idx) {
 //  [⇒] левое → правое: принять левый вариант блока в правый текст
 //  [⇐] правое → левое: принять правый вариант блока в левый текст
 function applyButtonsHtml(blockId) {
-  return `<span class="apply-btn" data-act="to-left" data-block="${blockId}" title="← Принять правое в левое (Alt+←)">⇐</span>` +
-         `<span class="apply-btn" data-act="to-right" data-block="${blockId}" title="→ Принять левое в правое (Alt+→)">⇒</span>`;
+  return `<button type="button" class="apply-btn" data-act="to-left" data-block="${blockId}" title="← Принять правое в левое (Alt+←)" aria-label="Принять правое в левое">⇐</button>` +
+         `<button type="button" class="apply-btn" data-act="to-right" data-block="${blockId}" title="→ Принять левое в правое (Alt+→)" aria-label="Принять левое в правое">⇒</button>`;
 }
 
 // подпись «Text moved...» как у diffchecker: куда перемещён блок и % сходства

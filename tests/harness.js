@@ -418,6 +418,21 @@ function attach(win) {
       `);
       await new Promise((r) => setTimeout(r, 1200));
       console.log('APPLYCLICK st0_loaded:', await win.webContents.executeJavaScript(stQ));
+      // a11y: кнопки применения — реальные <button type="button"> с aria-label
+      const a11y = await win.webContents.executeJavaScript(`
+        (() => {
+          const btns = Array.from(document.querySelectorAll('.apply-btn'));
+          if (!btns.length) return { count: 0, allButton: false, allType: false, allAria: false, focusable: false };
+          return {
+            count: btns.length,
+            allButton: btns.every((b) => b.tagName === 'BUTTON'),
+            allType: btns.every((b) => b.type === 'button'),
+            allAria: btns.every((b) => (b.getAttribute('aria-label') || '').length > 0),
+            focusable: btns.every((b) => b.tabIndex >= 0),
+          };
+        })()
+      `);
+      console.log('APPLYCLICK a11y:', JSON.stringify(a11y));
       // перенос строки из левого в правый = принять левое => вправо
       await win.webContents.executeJavaScript(`
         (() => {
@@ -460,7 +475,8 @@ function attach(win) {
       {
         const s = JSON.parse(s4);
         // после клика (левая в edit-режиме) скролл левой тянет правую и обе колонки номеров
-        const ok = Math.abs(s.lwrap - s.rview) <= 2 && Math.abs(s.lwrap - s.lgut) <= 2 && Math.abs(s.lwrap - s.rgut) <= 2;
+        const ok = Math.abs(s.lwrap - s.rview) <= 2 && Math.abs(s.lwrap - s.lgut) <= 2 && Math.abs(s.lwrap - s.rgut) <= 2
+          && a11y.allButton && a11y.allType && a11y.allAria && a11y.focusable;
         console.log('APPLYCLICK PASS:', ok);
       }
       const img4 = await win.webContents.capturePage();
