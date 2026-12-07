@@ -99,6 +99,32 @@ for name in DEMO BIG EDITARROWS UNDO NEWLINES PASTETWICE CLICKSCROLL \
   esac || failures+=("$name")
 done
 
+# CLIOPEN: файлы передаются АРГУМЕНТАМИ electron (diffdesk файлA файлB),
+# поэтому отдельный запуск, а не run_scenario. Файлы создаются здесь.
+echo "── DIFFDESK_CLIOPEN (файлы из командной строки) ───"
+CLI_A="$(mktemp "${TMPDIR:-/tmp}/diffdesk-cli-a.XXXXXX")"
+CLI_B="$(mktemp "${TMPDIR:-/tmp}/diffdesk-cli-b.XXXXXX")"
+printf 'line 1\nline 2\nline 3\n' > "$CLI_A"
+printf 'line 1\nline 2 ИЗМЕНЕНО\nline 3\nline 4\n' > "$CLI_B"
+cliout="$(mktemp "${TMPDIR:-/tmp}/diffdesk-ui-CLIOPEN.XXXXXX")"
+if command -v xvfb-run >/dev/null 2>&1; then
+  xvfb-run -a env DIFFDESK_SHOT=1 DIFFDESK_CLIOPEN=1 \
+    ELECTRON_DISABLE_SANDBOX="${ELECTRON_DISABLE_SANDBOX}" \
+    timeout -k 10 "$SCENARIO_TIMEOUT" npx electron . "$CLI_A" "$CLI_B" >"$cliout" 2>&1
+else
+  env DIFFDESK_SHOT=1 DIFFDESK_CLIOPEN=1 \
+    ELECTRON_DISABLE_SANDBOX="${ELECTRON_DISABLE_SANDBOX}" \
+    timeout -k 10 "$SCENARIO_TIMEOUT" npx electron . "$CLI_A" "$CLI_B" >"$cliout" 2>&1
+fi
+clirc=$?
+if [ "$clirc" != "0" ] || ! check "$cliout" "CLIOPEN PASS: true"; then
+  echo "  FAIL: exit $clirc (ожидался 0) или нет маркера CLIOPEN PASS: true"
+  tail -n 20 "$cliout"
+  failures+=("CLIOPEN")
+else
+  echo "  PASS (exit 0)"
+fi
+
 # CLOSEGUARD (грязная панель): процесс блокируется модалкой и жив —
 # успех = «dirty: true» + «close-requested» в логе и exit 124 от timeout.
 echo "── DIFFDESK_CLOSEGUARD (грязная панель, timeout) ───"
@@ -149,5 +175,5 @@ if [ "${#failures[@]}" -gt 0 ]; then
   echo "UI-сценарии: ПРОВАЛ — ${failures[*]}"
   exit 1
 fi
-echo "UI-сценарии: все PASS (16 сценариев)"
+echo "UI-сценарии: все PASS (17 сценариев)"
 exit 0

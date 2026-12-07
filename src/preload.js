@@ -10,4 +10,8 @@ contextBridge.exposeInMainWorld('api', {
      'open', 'save', 'save-as', 'clear'].forEach((a) =>
       ipcRenderer.on('menu:' + a, (_e, side) => cb(a, side)));
   },
+  // Файлы из командной строки: main читает их (стат/10 МБ) и шлёт [{path, text}];
+  // рендерер грузит в панели через loadTextInto (см. renderer.js).
+  onCliFiles: (cb) => ipcRenderer.on('files:cli-open', (_e, files) => cb(files)),
+  onCliFilesError: (cb) => ipcRenderer.on('files:cli-open-error', (_e, msg) => cb(msg)),
 });

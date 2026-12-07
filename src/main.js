@@ -14,6 +14,38 @@ function chosenSetFor(webContents) {
   return s;
 }
 
+// Читает файл для панели (стат + лимит 10 МБ + учёт в chosenSetFor).
+// Общий для file:open (после диалога) и CLI-открытия (из аргументов запуска).
+async function readFileForPanel(webContents, filePath) {
+  const st = await fs.stat(filePath);
+  if (!st.isFile()) return null;
+  if (st.size > MAX_FILE_SIZE) throw new Error('Файл больше 10 МБ: ' + filePath);
+  const buf = await fs.readFile(filePath);
+  chosenSetFor(webContents).add(path.resolve(filePath));
+  return { path: filePath, text: buf.toString('utf8') };
+}
+
+// Файлы из командной строки: среди аргументов ищем существующие файлы
+// (опции вида -x пропускаем). argv[0] — бинарник, срез с 1.
+async function cliFileArgs(argv) {
+  const out = [];
+  for (const a of argv.slice(1)) {
+    if (!a || a.startsWith('-')) continue;
+    try { if ((await fs.stat(a)).isFile()) out.push(a); } catch { /* не файл */ }
+  }
+  return out;
+}
+
+// Готовит до 2 файлов (левая/правая панель) и передаёт рендереру.
+async function sendCliFiles(win, fileArgs) {
+  const files = [];
+  for (const p of fileArgs.slice(0, 2)) {
+    try { const f = await readFileForPanel(win.webContents, p); if (f) files.push(f); }
+    catch (err) { if (!win.isDestroyed()) win.webContents.send('files:cli-open-error', err.message); }
+  }
+  if (files.length && !win.isDestroyed()) win.webContents.send('files:cli-open', files);
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1400,
@@ -35,6 +67,13 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Файлы из командной строки при старте (diffdesk файлA файлB): читаем после
+  // загрузки страницы и передаём рендереру (loadTextInto в renderer.js).
+  win.webContents.once('did-finish-load', async () => {
+    try { const args = await cliFileArgs(process.argv); if (args.length) await sendCliFiles(win, args); }
+    catch (err) { console.log('CLI-открытие:', err.message); }
+  });
 
   // Страховка от перехода/открытия сторонних страниц из окна приложения
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -95,12 +134,14 @@ app.setAppUserModelId('ru.mage.diffdesk');
 // 'second-instance' существующее окно восстанавливается и получает фокус.
 const gotLock = app.requestSingleInstanceLock();
 if (gotLock) {
-  app.on('second-instance', () => {
+  app.on('second-instance', (event, argv) => {
     const wins = BrowserWindow.getAllWindows();
     if (wins.length === 0) return;
     const win = wins[wins.length - 1];
     if (win.isMinimized()) win.restore();
     win.focus();
+    // повторный запуск с файлами — передаём их в существующее окно
+    cliFileArgs(argv).then((args) => { if (args.length) sendCliFiles(win, args); });
   });
   app.whenReady().then(() => {
     createWindow();
@@ -164,14 +205,7 @@ ipcMain.handle('file:open', async (event, defaultPath) => {
     ],
   });
   if (r.canceled || !r.filePaths[0]) return null;
-  const filePath = r.filePaths[0];
-  // ограничение проверяем ДО чтения файла в память
-  const st = await fs.stat(filePath);
-  if (!st.isFile()) return null;
-  if (st.size > MAX_FILE_SIZE) throw new Error('Файл больше 10 МБ');
-  const buf = await fs.readFile(filePath);
-  chosenSetFor(event.sender).add(path.resolve(filePath));
-  return { path: filePath, text: buf.toString('utf8') };
+  return readFileForPanel(event.sender, r.filePaths[0]);
 });
 
 ipcMain.handle('file:save', async (event, payload) => {

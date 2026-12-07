@@ -924,6 +924,50 @@ function attach(win) {
       win.close();     // main заблокируется модальным диалогом — строк
       return;          // после этой не будет, это и есть PASS-A извне
     }
+    if (process.env.DIFFDESK_CLIOPEN) {
+      // CLI-открытие (diffdesk файлA файлB): main уже прочитал файлы из
+      // process.argv и отправил files:cli-open — ждём, пока панели
+      // заполнятся, и сверяем пути/строки с файлами на диске.
+      // Без файлов в argv сценарий просто пропускается (skip).
+      const expected = [];
+      for (const a of process.argv.slice(1)) {
+        if (!a || a.startsWith('-')) continue;
+        try { if ((await fs.stat(a)).isFile()) expected.push(a); } catch { /* не файл */ }
+      }
+      let ok, detail = 'argv без файлов';
+      if (expected.length) {
+        // ждём загрузки панелей: пути в state.files + непустые строки
+        let s = {};
+        for (let i = 0; i < 40; i++) {   // ~10 секунд опроса
+          const st = await win.webContents.executeJavaScript(`JSON.stringify({
+            l: state.files.left && state.files.left.path,
+            r: state.files.right && state.files.right.path,
+          })`);
+          s = JSON.parse(st);
+          if ((expected.length === 1 ? s.l : s.l && s.r)) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        // строки панелей == строкам файлов с диска (нормализация EOL — как
+        // в loadTextInto: \r\n|\n\r|\r -> \n, сравнение через join('\n'))
+        const diskEq = async (side, file) => {
+          const disk = (await fs.readFile(file, 'utf8')).replace(/\r\n|\n\r|\r/g, '\n');
+          const panel = await win.webContents.executeJavaScript(`JSON.stringify(state.${side}.lines)`);
+          return JSON.parse(panel).join('\n') === disk;
+        };
+        const linesL = expected.length >= 1 && await diskEq('left', expected[0]);
+        const linesR = expected.length >= 2 && await diskEq('right', expected[1]);
+        ok = s.l === expected[0] && (expected.length < 2 || s.r === expected[1]) && linesL && linesR;
+        detail = 'paths=' + JSON.stringify(s) + ' linesL=' + linesL + ' linesR=' + linesR;
+      } else {
+        ok = true;   // файлы не передавались — сценарий не должен падать
+      }
+      console.log('CLIOPEN PASS:', ok, ok ? '' : '(' + detail + ')');
+      const imgCli = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-cliopen-shot.png'), imgCli.toPNG());
+      console.log('CLIOPEN_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

@@ -925,6 +925,16 @@ async function openFile(side) {
     statusMsg(`Открыт ${res.path}`);
   } catch (err) { statusMsg('Ошибка: ' + err.message); }
 }
+// Файлы из командной строки (main читает их и шлёт files:cli-open).
+// Первый — левая панель, второй — правая (как у diff-утилит).
+window.api.onCliFiles(async (files) => {
+  if (!files || !files.length) return;
+  for (let i = 0; i < files.length && i < 2; i++) {
+    await loadTextInto(i === 0 ? 'left' : 'right', files[i].text, files[i].path);
+  }
+  statusMsg('Открыто из командной строки: ' + files.map((f) => f.path).join(', '));
+});
+window.api.onCliFilesError((msg) => { statusMsg('Ошибка: ' + msg); });
 async function saveFile(side, saveAs) {
   const f = state.files[side];
   try {
