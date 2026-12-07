@@ -1082,12 +1082,27 @@ const searchInput = $('search-input');
 const searchCountEl = $('search-count');
 let searchTimer = null;
 
+// Кэш нижнего регистра панелей для поиска: computeSearchMatches дёргается
+// на каждый введённый символ запроса, но toLowerCase не зависит от запроса —
+// только от массива строк. state[side].lines при любой правке ЗАМЕНЯЕТСЯ
+// целиком (input/undo/apply/свап/загрузка — см. plainGutterCache выше),
+// мутации на месте нет — инвалидируем по ссылке, а не вручную.
+const lowerLinesCache = { left: null, right: null };
+function lowerLines(side) {
+  const lines = state[side].lines;
+  let c = lowerLinesCache[side];
+  if (!c || c.lines !== lines) {
+    c = { lines, lower: lines.map((l) => l.toLowerCase()) };
+    lowerLinesCache[side] = c;
+  }
+  return c.lower;
+}
 function computeSearchMatches(q) {
   const lower = q.toLowerCase();
   const m = [];
   for (const side of ['left', 'right']) {
-    state[side].lines.forEach((l, i) => {
-      if (l.toLowerCase().includes(lower)) m.push({ side, line: i });
+    lowerLines(side).forEach((l, i) => {
+      if (l.includes(lower)) m.push({ side, line: i });
     });
   }
   return m;
