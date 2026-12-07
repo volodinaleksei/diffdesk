@@ -258,5 +258,106 @@ t('производительность char-детектора: 15 del-блок
   assert.ok(dt < 10000, 'слишком медленно: ' + dt + 'ms');
 });
 
+// ---------- fuzz: инвариант восстановления ----------
+// Движок не экспортирует apply/patch, поэтому проверяем корректный
+// инвариант: по строкам результата diff (rows) ОБА исходных текста
+// восстанавливаются дословно — diff только размечает строки, не теряя
+// и не добавляя их. Левая панель: row.l у каждой строки left (в порядке
+// left); правая — row.r у каждой строки right (в порядке right).
+// PRNG mulberry32 с фиксированным seed: fuzz детерминирован и
+// воспроизводим при каждом прогоне.
+function mulberry32(seed) {
+  return function () {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Обратная кодировка ячейки строки: снять span-разметку, снять HTML-
+// экранирование движка (esc), заглушка '&nbsp;' — пустая строка.
+function decodeRowHtml(html) {
+  let s = html.replace(/<span class="[^"]*">/g, '').replace(/<\/span>/g, '');
+  if (s === '&nbsp;') s = '';
+  return s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+t('fuzz: инвариант восстановления — из rows восстанавливаются ОБА исходных текста', () => {
+  const rnd = mulberry32(20261207);
+  const int = (n) => Math.floor(rnd() * n);
+  const pick = (arr) => arr[int(arr.length)];
+  // алфавит строк: короткие и длинные, с пробелами/табами/\r, кириллица,
+  // HTML-специальные символы для стресса esc()
+  const WORDS = ['строка', 'line', 'module', 'data', 'sort', 'вывод', 'input',
+    'const', 'func', '123', 'x', 'a', 'if', 'else', 'return', 'null',
+    'true', 'false', '<', '>', '&', '  ', '\t', '  x  ', 'привет',
+    'abc\r', 'a b c', '====', '----', '###'];
+  const genLine = () => {
+    const n = int(4);
+    let s = '';
+    for (let k = 0; k < n; k++) s += (k ? ' ' : '') + pick(WORDS);
+    // '~6%' пустых строк
+    if (int(100) < 6) s = '';
+    if (s === '&nbsp;') s += ' '; // не коллидируем с заглушкой пустой строки
+    return s;
+  };
+  const genText = (n) => Array.from({ length: n }, genLine);
+  // правая сторона: мутации левой (удаление/вставка/замена строк) —
+  // много общих и дублированных строк, типичный случай правок
+  const mutate = (a) => {
+    const out = [];
+    for (const s of a) {
+      const r = int(100);
+      if (r < 70) out.push(s);
+      else if (r < 85) { /* строка удалена */ }
+      else out.push(genLine());
+      if (int(100) < 25) out.push(genLine()); // вставка
+    }
+    return out;
+  };
+
+  const OPTS = [{}, { ignoreCase: true }, { ignoreSpace: true },
+    { diffType: 'char' }, { detectMoves: false }, { ignoreCase: true, ignoreSpace: true }];
+  let checked = 0;
+  for (let i = 0; i < 300; i++) {
+    // разная форма пар: пустая сторона, идентичные тексты, правки, случайные
+    let a, b;
+    const m = i % 10;
+    if (m === 0) { a = []; b = genText(int(8)); }
+    else if (m === 1) { a = genText(int(8)); b = []; }
+    else if (m === 2) { a = genText(int(10)); b = a.slice(); }
+    else if (m === 3) { a = genText(int(12)); b = mutate(a); }
+    else { a = genText(int(12)); b = genText(int(12)); }
+    const opts = pick(OPTS);
+    const { rows } = computeView(a, b, opts);
+    // восстановление ЛЕВОГО текста: строки с row.l, в порядке left
+    let li = 0;
+    for (const row of rows) {
+      if (!row.l) continue;
+      assert.strictEqual(row.l.n, li + 1,
+        `пара #${i}: левый номер строки ${row.l.n}, ждали ${li + 1}`);
+      assert.strictEqual(decodeRowHtml(row.l.html), a[li],
+        `пара #${i}: левая строка #${li} не совпадает`);
+      li++;
+    }
+    assert.strictEqual(li, a.length, `пара #${i}: левых строк ${li}, ждали ${a.length}`);
+    // восстановление ПРАВОГО текста: строки с row.r, в порядке right
+    let rj = 0;
+    for (const row of rows) {
+      if (!row.r) continue;
+      assert.strictEqual(row.r.n, rj + 1,
+        `пара #${i}: правый номер строки ${row.r.n}, ждали ${rj + 1}`);
+      assert.strictEqual(decodeRowHtml(row.r.html), b[rj],
+        `пара #${i}: правая строка #${rj} не совпадает`);
+      rj++;
+    }
+    assert.strictEqual(rj, b.length, `пара #${i}: правых строк ${rj}, ждали ${b.length}`);
+    checked++;
+  }
+  console.log('     (' + checked + ' случайных пар, seed 20261207)');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
