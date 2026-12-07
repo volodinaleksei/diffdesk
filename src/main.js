@@ -121,8 +121,16 @@ ipcMain.handle('ui:context-menu', async (event, opts) => {
 });
 
 // --- Файловые операции через IPC ( renderer без прямого доступа к fs ) ---
-ipcMain.handle('file:open', async (event) => {
+ipcMain.handle('file:open', async (event, defaultPath) => {
+  // рендерер доверенный, но некорректный payload приводит к неочевидным
+  // ошибкам в main (showOpenDialog/showSaveDialog с defaultPath-объектом,
+  // fs.writeFile с не-строкой) — проверяем типы на входе, reject с понятной
+  // ошибкой. preload/openFile() аргумент не передаёт — undefined допустим.
+  if (defaultPath !== undefined && defaultPath !== null && typeof defaultPath !== 'string') {
+    throw new Error('file:open: defaultPath must be a string or null');
+  }
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+    defaultPath: defaultPath || undefined,
     properties: ['openFile'],
     filters: [
       { name: 'Текстовые файлы', extensions: ['txt', 'md', 'json', 'yaml', 'yml', 'xml', 'html', 'css', 'js', 'ts', 'py', 'sh', 'ini', 'conf', 'log', 'csv'] },
@@ -140,7 +148,18 @@ ipcMain.handle('file:open', async (event) => {
   return { path: filePath, text: buf.toString('utf8') };
 });
 
-ipcMain.handle('file:save', async (event, { filePath, text, saveAs }) => {
+ipcMain.handle('file:save', async (event, payload) => {
+  // рендерер доверенный, но некорректный payload приводит к неочевидным
+  // ошибкам в main (showSaveDialog с defaultPath-объектом, fs.writeFile с
+  // не-строкой) — проверяем типы на входе, reject с понятной ошибкой.
+  // preload/saveFile() шлёт { filePath, text, saveAs }; filePath — null,
+  // когда в панели нет файла (saveAs тогда всегда true).
+  const { filePath, text, saveAs } = payload || {};
+  if (filePath !== null && typeof filePath !== 'string') {
+    throw new Error('file:save: filePath must be a string or null');
+  }
+  if (typeof text !== 'string') throw new Error('file:save: text must be a string');
+  if (typeof saveAs !== 'boolean') throw new Error('file:save: saveAs must be a boolean');
   const chosen = chosenSetFor(event.sender);
   const target0 = filePath ? path.resolve(filePath) : null;
   // без диалога пишем только в путь, уже выбранный пользователем в этом окне
