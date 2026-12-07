@@ -1158,6 +1158,49 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_EXPORT) {
+      // Экспорт diff в HTML: buildDiffHtml() должен вернуть standalone-HTML
+      // текущего diff (ОБЕ панели, подсветка). Кнопку НЕ кликаем (откроется
+      // диалог сохранения) — проверяем функцию напрямую. Левый = правый +
+      // одна лишняя строка + одна изменённая строка.
+      const exDir = path.join(app.getPath('temp'), 'diffdesk-export');
+      await fs.mkdir(exDir, { recursive: true });
+      const exA = path.join(exDir, 'a.txt');
+      const exB = path.join(exDir, 'b.txt');
+      const exTextA = 'line 1\nline 2\nline 3\nline 4\n';
+      const exTextB = 'line 1\nline 2 ИЗМЕНЕНО\nline 4\n';
+      await fs.writeFile(exA, exTextA);
+      await fs.writeFile(exB, exTextB);
+      const exLoaded = await win.webContents.executeJavaScript(`
+        (async () => {
+          await loadTextInto('left', ${JSON.stringify(exTextA)}, ${JSON.stringify(exA)});
+          await loadTextInto('right', ${JSON.stringify(exTextB)}, ${JSON.stringify(exB)});
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));   // дебаунс + пересчёт
+      const exHtml = await win.webContents.executeJavaScript('buildDiffHtml()');
+      const ok = exLoaded === true
+        && typeof exHtml === 'string'
+        && exHtml.startsWith('<!DOCTYPE html>')
+        && exHtml.includes('<html') && exHtml.includes('</html>')
+        && exHtml.includes('<style')
+        && exHtml.includes('ИЗМЕНЕНО')                // изменённая строка
+        && exHtml.includes('line 3')                   // удалённая (только слева)
+        && exHtml.includes('class="del"')
+        && exHtml.includes('class="ins"');             // маркеры подсветки
+      console.log('EXPORT PASS:', ok, ok ? '' : '(' + typeof exHtml
+        + ' len=' + (exHtml ? exHtml.length : 'n/a') + ' loaded=' + exLoaded + ')');
+      const imgEx = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-export-shot.png'), imgEx.toPNG());
+      // образец экспорта на диске — для ручной проверки standalone-HTML
+      if (typeof exHtml === 'string') {
+        await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-export-sample.html'), exHtml);
+      }
+      console.log('EXPORT_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

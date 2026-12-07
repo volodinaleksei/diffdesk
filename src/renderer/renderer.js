@@ -955,6 +955,68 @@ window.api.onRestoreFiles(async (files) => {
   statusMsg('Восстановлена сессия: ' + files.map((f) => f.path).join(', '));
 });
 window.api.onRestoreFilesError((msg) => { statusMsg('Ошибка: ' + msg); });
+
+// ---------- Экспорт diff в standalone-HTML ----------
+// Значения переменных темы (тёмная/светлая) — как в style.css; экспорт
+// фиксирует ТЕКУЩУЮ тему (document.documentElement.dataset.theme).
+const EXPORT_VARS = {
+  dark:  { bg: '#1e1f24', fg: '#d8dae0', muted: '#8b8f9a', border: '#3a3d47', insBg: '#1d4a2b', insFg: '#7ee2a0', delBg: '#552323', delFg: '#f0908c', mvBg: '#1d3a55', mvFg: '#7db8e8', modLine: '#4a3a1e', phA: '#2a2c33', phB: '#232429', gutterFg: '#858a93' },
+  light: { bg: '#f2f3f6', fg: '#2b2d33', muted: '#6b7078', border: '#d3d6dd', insBg: '#d4efdb', insFg: '#1c6b33', delBg: '#fbe1df', delFg: '#a93832', mvBg: '#dbeafe', mvFg: '#2563a8', modLine: '#f0d9a0', phA: '#e9ebef', phB: '#f3f4f7', gutterFg: '#858a93' },
+};
+
+// buildDiffHtml() — standalone-HTML текущего diff: ОБЕ панели с подсветкой.
+// Статичный снимок: без apply-кнопок, без класса «current», без бейджей
+// перемещений (интерактивных контролов в экспорте нет). Строки берутся из
+// computeView() с ТЕКУЩИМИ опциями (те же, что в render()): в row.l.html /
+// row.r.html уже готова подсветка (.del/.ins из под-диффа). Таблица
+// (гуттер+строка на каждую панель) гарантирует выравнивание строк при
+// переносе длинных строк — как синхронизация gutter'а в живом приложении.
+function buildDiffHtml() {
+  const rows = computeView();
+  const t = EXPORT_VARS[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'];
+  const trs = [];
+  rows.forEach((row) => {
+    trs.push('<tr>'
+      + '<td class="gut">' + (row.l ? row.l.n : '') + '</td>'
+      + '<td class="ln' + (row.l ? '' : ' ph') + '">' + (row.l ? row.l.html : '&nbsp;') + '</td>'
+      + '<td class="gut">' + (row.r ? row.r.n : '') + '</td>'
+      + '<td class="ln' + (row.r ? '' : ' ph') + '">' + (row.r ? row.r.html : '&nbsp;') + '</td>'
+      + '</tr>');
+  });
+  // имена для шапки/заголовка — базовые имена выбранных файлов
+  const base = (p) => (p || '').split(/[\\/]/).filter(Boolean).pop();
+  const leftName = base(L.path.textContent) || 'левая панель';
+  const rightName = base(Rt.path.textContent) || 'правая панель';
+  const opts = [
+    'сравнение: ' + state.diffType,
+    state.ignoreCase ? 'без учёта регистра' : null,
+    state.ignoreSpace ? 'игнорировать пробелы' : null,
+    state.ignoreTrailingWhitespace ? 'игнорировать пробелы в конце строк' : null,
+  ].filter(Boolean).join(', ');
+  const date = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const mono = "'Cascadia Mono',Consolas,'Courier New',monospace";
+  const css = '*{box-sizing:border-box;margin:0;padding:0}'
+    + 'body{background:' + t.bg + ';color:' + t.fg + ';font:13px/1.45 "Segoe UI",system-ui,sans-serif;padding:16px}'
+    + '.hdr{margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid ' + t.border + '}'
+    + '.fname{font-size:14px;font-weight:600}'
+    + '.meta{color:' + t.muted + ';font-size:12px;margin-top:4px}'
+    + 'table.diff{border-collapse:collapse;table-layout:fixed;width:100%}'
+    + 'table.diff td{vertical-align:top;padding:0}'
+    + 'td.gut{width:48px;text-align:right;color:' + t.gutterFg + ';font:12px/1.5 ' + mono + ';user-select:none;white-space:nowrap}'
+    + 'td.ln{font:13px/1.5 ' + mono + ';white-space:pre-wrap;word-break:break-word;min-height:1.5em}'
+    + 'td.ln.ph{background:repeating-linear-gradient(45deg,' + t.phA + ',' + t.phA + ' 4px,' + t.phB + ' 4px,' + t.phB + ' 8px)}'
+    + 'td.ln .ins{background:' + t.insBg + ';color:' + t.insFg + ';border-radius:2px}'
+    + 'td.ln .del{background:' + t.delBg + ';color:' + t.delFg + ';border-radius:2px}'
+    + 'td.ln .mv{background:' + t.mvBg + ';color:' + t.mvFg + ';border-radius:2px}'
+    + 'td.ln .mod{background:' + t.modLine + '}';
+  return '<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">'
+    + '<title>DiffDesk — ' + esc(leftName) + ' ⟷ ' + esc(rightName) + '</title>'
+    + '<style>' + css + '</style></head><body>'
+    + '<div class="hdr"><div class="fname">DiffDesk: ' + esc(leftName) + ' ⟷ ' + esc(rightName) + '</div>'
+    + '<div class="meta">' + esc(date) + ' · ' + esc(opts) + '</div></div>'
+    + '<table class="diff">' + trs.join('') + '</table>'
+    + '</body></html>';
+}
 async function saveFile(side, saveAs) {
   const f = state.files[side];
   try {
@@ -1043,6 +1105,17 @@ $('btn-clear').addEventListener('click', () => {
   saveSession();   // персистентность: пути очищены
   state.cur = -1;
   refreshDiffView();
+});
+// Экспорт в standalone-HTML через СУЩЕСТВУЮЩИЙ IPC file:save (Save As):
+// filePath=null, saveAs=true, defaultName — имя левого файла + _diff.html
+$('btn-export-html').addEventListener('click', () => {
+  statusMsg('Экспорт в HTML…');
+  const html = buildDiffHtml();
+  const base = (L.path.textContent || '').split(/[\\/]/).filter(Boolean).pop();
+  const defaultName = base ? base.replace(/\.[^.]+$/, '') + '_diff.html' : 'diff.html';
+  window.api.saveFile(null, html, true, defaultName)
+    .then((target) => { if (target) statusMsg('Экспортирован: ' + target); })
+    .catch((err) => statusMsg('Ошибка: ' + err.message));
 });
 $('btn-swapsides').addEventListener('click', () => {
   // поменять панели местами = поменять СОДЕРЖИМОЕ (swapText: тексты, пути,

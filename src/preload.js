@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   openFile: () => ipcRenderer.invoke('file:open'),
-  saveFile: (filePath, text, saveAs) => ipcRenderer.invoke('file:save', { filePath, text, saveAs }),
+  saveFile: (filePath, text, saveAs, defaultName) => ipcRenderer.invoke('file:save', { filePath, text, saveAs, defaultName }),
   showContextMenu: (opts) => ipcRenderer.invoke('ui:context-menu', opts),
   // подписка на действия контекстного меню из main: cb(action, side)
   onMenuAction: (cb) => {

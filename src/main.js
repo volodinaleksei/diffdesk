@@ -246,21 +246,31 @@ ipcMain.handle('file:save', async (event, payload) => {
   // рендерер доверенный, но некорректный payload приводит к неочевидным
   // ошибкам в main (showSaveDialog с defaultPath-объектом, fs.writeFile с
   // не-строкой) — проверяем типы на входе, reject с понятной ошибкой.
-  // preload/saveFile() шлёт { filePath, text, saveAs }; filePath — null,
-  // когда в панели нет файла (saveAs тогда всегда true).
-  const { filePath, text, saveAs } = payload || {};
+  // preload/saveFile() шлёт { filePath, text, saveAs, defaultName? };
+  // filePath — null, когда в панели нет файла (saveAs тогда всегда true).
+  // defaultName — опциональное имя по умолчанию для диалога (экспорт HTML:
+  // имя левого файла + _diff.html), старым вызовом не передаётся.
+  const { filePath, text, saveAs, defaultName } = payload || {};
   if (filePath !== null && typeof filePath !== 'string') {
     throw new Error('file:save: filePath must be a string or null');
   }
   if (typeof text !== 'string') throw new Error('file:save: text must be a string');
   if (typeof saveAs !== 'boolean') throw new Error('file:save: saveAs must be a boolean');
+  if (defaultName !== undefined && defaultName !== null && typeof defaultName !== 'string') {
+    throw new Error('file:save: defaultName must be a string or null');
+  }
   const chosen = chosenSetFor(event.sender);
   const target0 = filePath ? path.resolve(filePath) : null;
   // без диалога пишем только в путь, уже выбранный пользователем в этом окне
   if (!target0 || saveAs || !chosen.has(target0)) {
+    const name = filePath || defaultName || 'untitled.txt';
+    // имя оканчивается .html — предлагаем HTML-фильтр (экспорт diff)
+    const filters = /\.html$/i.test(name)
+      ? [{ name: 'HTML-файлы', extensions: ['html'] }, { name: 'Все файлы', extensions: ['*'] }]
+      : [{ name: 'Текстовые файлы', extensions: ['txt'] }, { name: 'Все файлы', extensions: ['*'] }];
     const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
-      defaultPath: filePath || 'untitled.txt',
-      filters: [{ name: 'Текстовые файлы', extensions: ['txt'] }, { name: 'Все файлы', extensions: ['*'] }],
+      defaultPath: name,
+      filters,
     });
     if (r.canceled || !r.filePath) return null;
     const target = path.resolve(r.filePath);

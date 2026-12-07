@@ -81,7 +81,7 @@ run_scenario_retry() {
 # Обычные сценарии: exit 0 + маркер в stdout
 for name in DEMO BIG EDITARROWS UNDO NEWLINES PASTETWICE CLICKSCROLL \
             LOADSCROLL WHEELSYNC HSCROLL EOLSAVE SWAPLAYOUT APPLYCLICK NOPASTE \
-            TRAILING SEARCHOPTS; do
+            TRAILING SEARCHOPTS EXPORT; do
   case "$name" in
     DEMO)        run_scenario_retry "$name" "$SCENARIO_TIMEOUT" 0 "APPLY_TEST:" "SHOT_SAVED" ;;
     BIG)         run_scenario_retry "$name" "$SCENARIO_TIMEOUT" 0 "BIG_TEST:" "SHOT_SAVED" ;;
@@ -99,6 +99,7 @@ for name in DEMO BIG EDITARROWS UNDO NEWLINES PASTETWICE CLICKSCROLL \
     NOPASTE)     run_scenario_retry "$name" "$SCENARIO_TIMEOUT" 0 "NOPASTE_TEST after-nav:" "SHOT_SAVED" ;;
     TRAILING)    run_scenario_retry "$name" "$SCENARIO_TIMEOUT" 0 "TRAILING PASS: true" "TRAILING_SHOT_SAVED" ;;
     SEARCHOPTS)  run_scenario_retry "$name" "$SCENARIO_TIMEOUT" 0 "SEARCHOPTS PASS: true" "SEARCHOPTS_SHOT_SAVED" ;;
+    EXPORT)      run_scenario_retry "$name" "$SCENARIO_TIMEOUT" 0 "EXPORT PASS: true" "EXPORT_SHOT_SAVED" ;;
   esac || failures+=("$name")
 done
 
@@ -216,5 +217,5 @@ if [ "${#failures[@]}" -gt 0 ]; then
   echo "UI-сценарии: ПРОВАЛ — ${failures[*]}"
   exit 1
 fi
-echo "UI-сценарии: все PASS (20 сценариев)"
+echo "UI-сценарии: все PASS (21 сценарий)"
 exit 0
