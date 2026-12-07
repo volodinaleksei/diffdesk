@@ -22,6 +22,7 @@ const state = {
   autoLineMode: false, // true — движок сам переключился на построчное (см. doRefresh)
   ignoreCase: false,
   ignoreSpace: false,
+  ignoreTrailingWhitespace: false,
   wordWrap: true,    // true = перенос длинных строк; false = ползунок (чекбокс «перенос»)
 };
 
@@ -29,7 +30,7 @@ const state = {
 // esc определён в engine.js (общая область скриптов рендерера)
 
 function engineOpts() {
-  return { diffType: state.diffType, ignoreCase: state.ignoreCase, ignoreSpace: state.ignoreSpace };
+  return { diffType: state.diffType, ignoreCase: state.ignoreCase, ignoreSpace: state.ignoreSpace, ignoreTrailingWhitespace: state.ignoreTrailingWhitespace };
 }
 
 function computeView() {
@@ -1053,6 +1054,7 @@ $('btn-swapsides').addEventListener('click', () => {
 $('diff-type').addEventListener('change', (e) => { state.diffType = e.target.value; refreshDiffView(); });
 $('opt-ignore-case').addEventListener('change', (e) => { state.ignoreCase = e.target.checked; refreshDiffView(); });
 $('opt-ignore-space').addEventListener('change', (e) => { state.ignoreSpace = e.target.checked; refreshDiffView(); });
+$('opt-ignore-trailing').addEventListener('change', (e) => { state.ignoreTrailingWhitespace = e.target.checked; refreshDiffView(); });
 // «перенос» включён = длинные строки переносятся, ползунка нет;
 // выключен = строки показывать целиком, под ними горизонтальный ползунок
 const wrapOpt = $('opt-wordwrap');

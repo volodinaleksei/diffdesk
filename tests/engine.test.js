@@ -77,6 +77,15 @@ t('ignoreSpace', () => {
   assert.strictEqual(computeView(a, b, { ignoreSpace: true }).blocks.length, 0);
 });
 
+t('ignoreTrailingWhitespace', () => {
+  const a = ['foo', 'bar '];
+  const b = ['foo ', 'bar'];
+  assert.strictEqual(computeView(a, b, { ignoreTrailingWhitespace: true }).blocks.length, 0);
+  assert.strictEqual(computeView(a, b, {}).blocks.length > 0, true, 'без опции — блоки есть');
+  // опции независимы: только ignoreSpace/ignoreCase не убирают trailing-разницу
+  assert.strictEqual(computeView(a, b, { ignoreCase: true, ignoreSpace: true }).blocks.length > 0, true);
+});
+
 t('diffType char', () => {
   const r = subDiffHtml('abc', 'axc', { diffType: 'char' });
   assert.ok(r.l.includes('<span class="del">b</span>'));

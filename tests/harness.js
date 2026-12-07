@@ -1032,6 +1032,46 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_TRAILING) {
+      // Фильтр «игнорировать пробелы в конце строк»: два файла, отличающиеся
+      // ТОЛЬКО trailing-пробелами/табами. Без фильтра — блоки отличий есть;
+      // после включения opt-ignore-trailing — блоков 0.
+      const trDir = path.join(app.getPath('temp'), 'diffdesk-trailing');
+      await fs.mkdir(trDir, { recursive: true });
+      const trA = path.join(trDir, 'a.txt');
+      const trB = path.join(trDir, 'b.txt');
+      await fs.writeFile(trA, 'alpha\nbeta\n');
+      await fs.writeFile(trB, 'alpha   \nbeta\t\n');
+      const trLoaded = await win.webContents.executeJavaScript(`
+        (async () => {
+          await loadTextInto('left', ${JSON.stringify(await fs.readFile(trA, 'utf8'))}, ${JSON.stringify(trA)});
+          await loadTextInto('right', ${JSON.stringify(await fs.readFile(trB, 'utf8'))}, ${JSON.stringify(trB)});
+          // join('\\n') с хвостовым '' восстанавливает исходный текст файла
+          return state.left.lines.join('\\n') === ${JSON.stringify(await fs.readFile(trA, 'utf8'))}
+            && state.right.lines.join('\\n') === ${JSON.stringify(await fs.readFile(trB, 'utf8'))};
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));   // дебаунс + пересчёт
+      const before = await win.webContents.executeJavaScript(
+        'JSON.stringify({ blocks: (state.blocks || []).length, counter: document.getElementById("diff-counter").textContent })');
+      const beforeBlocks = JSON.parse(before).blocks;
+      await win.webContents.executeJavaScript(`
+        document.getElementById('opt-ignore-trailing').checked = true;
+        document.getElementById('opt-ignore-trailing').dispatchEvent(new Event('change'));
+        true;
+      `);
+      await new Promise((r) => setTimeout(r, 1200));   // async-рендер после change
+      const afterBlocks = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify((state.blocks || []).length)'));
+      const ok = trLoaded && beforeBlocks > 0 && afterBlocks === 0;
+      console.log('TRAILING PASS:', ok, ok ? '' : '(loaded=' + trLoaded
+        + ' before=' + before + ' after=' + afterBlocks + ')');
+      const imgT = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-trailing-shot.png'), imgT.toPNG());
+      console.log('TRAILING_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

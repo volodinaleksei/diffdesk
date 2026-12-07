@@ -6,6 +6,7 @@ function makeNorm(opts) {
   const o = opts || {};
   return (s) => {
     let t = s;
+    if (o.ignoreTrailingWhitespace) t = t.replace(/[ \t]+$/g, '');
     if (o.ignoreSpace) t = t.replace(/\s+/g, ' ').trimStart();
     if (o.ignoreCase) t = t.toLowerCase();
     return t;
