@@ -170,10 +170,48 @@ else
   echo "  PASS (exit 0)"
 fi
 
+# SESSION: персистентность — main при старте (БЕЗ файлов-аргументов)
+# восстанавливает пути из userData/diffdesk-session.json. Создаём 2 файла и
+# session.json, запускаем electron БЕЗ файлов-аргументов, ждём восстановления.
+# userData на Linux = $XDG_CONFIG_HOME/diffdesk (app.getName() = name из
+# package.json, по умолчанию package.json "name"). После прогона ЧИСТИМ
+# session.json и temp-файлы, чтобы не мешать другим сценариям/запускам.
+echo "── DIFFDESK_SESSION (персистентность, восстановление сессии) ───"
+XDG="${XDG_CONFIG_HOME:-$HOME/.config}"
+USERDATA_DIR="$XDG/diffdesk"
+SESS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/diffdesk-sess.XXXXXX")"
+SESS_A="$SESS_DIR/a.txt"
+SESS_B="$SESS_DIR/b.txt"
+printf 'line 1\nline 2\nline 3\n' > "$SESS_A"
+printf 'line 1\nline 2 ИЗМЕНЕНО\nline 3\nline 4\n' > "$SESS_B"
+mkdir -p "$USERDATA_DIR"
+SESS_JSON="$USERDATA_DIR/diffdesk-session.json"
+printf '{"left":"%s","right":"%s"}\n' "$SESS_A" "$SESS_B" > "$SESS_JSON"
+sesslog="$(mktemp "${TMPDIR:-/tmp}/diffdesk-ui-SESSION.XXXXXX")"
+if command -v xvfb-run >/dev/null 2>&1; then
+  xvfb-run -a env DIFFDESK_SHOT=1 DIFFDESK_SESSION=1 \
+    ELECTRON_DISABLE_SANDBOX="${ELECTRON_DISABLE_SANDBOX}" \
+    timeout -k 10 "$SCENARIO_TIMEOUT" npx electron . >"$sesslog" 2>&1
+else
+  env DIFFDESK_SHOT=1 DIFFDESK_SESSION=1 \
+    ELECTRON_DISABLE_SANDBOX="${ELECTRON_DISABLE_SANDBOX}" \
+    timeout -k 10 "$SCENARIO_TIMEOUT" npx electron . >"$sesslog" 2>&1
+fi
+sessrc=$?
+if [ "$sessrc" != "0" ] || ! check "$sesslog" "SESSION PASS: true"; then
+  echo "  FAIL: exit $sessrc (ожидался 0) или нет маркера SESSION PASS: true"
+  tail -n 20 "$sesslog"
+  failures+=("SESSION")
+else
+  echo "  PASS (exit 0)"
+fi
+rm -f "$SESS_JSON"
+rm -rf "$SESS_DIR"
+
 echo "───────────────────────────────────────────────────"
 if [ "${#failures[@]}" -gt 0 ]; then
   echo "UI-сценарии: ПРОВАЛ — ${failures[*]}"
   exit 1
 fi
-echo "UI-сценарии: все PASS (17 сценариев)"
+echo "UI-сценарии: все PASS (18 сценариев)"
 exit 0

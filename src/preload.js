@@ -14,4 +14,9 @@ contextBridge.exposeInMainWorld('api', {
   // рендерер грузит в панели через loadTextInto (см. renderer.js).
   onCliFiles: (cb) => ipcRenderer.on('files:cli-open', (_e, files) => cb(files)),
   onCliFilesError: (cb) => ipcRenderer.on('files:cli-open-error', (_e, msg) => cb(msg)),
+  // Персистентность: renderer шлёт пути при изменении, main держит JSON в userData.
+  saveSession: (s) => ipcRenderer.invoke('session:save', s),
+  // Восстановление сессии при старте (main читает userData без CLI-файлов).
+  onRestoreFiles: (cb) => ipcRenderer.on('files:restore', (_e, files) => cb(files)),
+  onRestoreFilesError: (cb) => ipcRenderer.on('files:restore-error', (_e, msg) => cb(msg)),
 });

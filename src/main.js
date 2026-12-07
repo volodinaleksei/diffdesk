@@ -1,6 +1,7 @@
 // DiffDesk — главный процесс Electron
 const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
 const fs = require('fs/promises');
+const fsSync = require('fs');
 const path = require('path');
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 МБ
@@ -37,14 +38,40 @@ async function cliFileArgs(argv) {
 }
 
 // Готовит до 2 файлов (левая/правая панель) и передаёт рендереру.
-async function sendCliFiles(win, fileArgs) {
+// kind='restore' — восстановление сессии (каналы files:restore), иначе
+// (по умолчанию) CLI-открытие (каналы files:cli-open).
+async function sendCliFiles(win, fileArgs, kind) {
+  const ok = kind === 'restore' ? 'files:restore' : 'files:cli-open';
+  const errCh = kind === 'restore' ? 'files:restore-error' : 'files:cli-open-error';
   const files = [];
   for (const p of fileArgs.slice(0, 2)) {
     try { const f = await readFileForPanel(win.webContents, p); if (f) files.push(f); }
-    catch (err) { if (!win.isDestroyed()) win.webContents.send('files:cli-open-error', err.message); }
+    catch (err) { if (!win.isDestroyed()) win.webContents.send(errCh, err.message); }
   }
-  if (files.length && !win.isDestroyed()) win.webContents.send('files:cli-open', files);
+  if (files.length && !win.isDestroyed()) win.webContents.send(ok, files);
 }
+
+// Пути открытых файлов между запусками (JSON в userData).
+const sessionFilePath = () => path.join(app.getPath('userData'), 'diffdesk-session.json');
+
+function loadSession() {
+  try {
+    const j = JSON.parse(fsSync.readFileSync(sessionFilePath(), 'utf8'));
+    return { left: typeof j.left === 'string' ? j.left : null, right: typeof j.right === 'string' ? j.right : null };
+  } catch { return null; }
+}
+
+// Персистентность: renderer шлёт пути при изменении, main держит JSON в
+// userData (синхронно — сессия мала, а асинхронная запись в момент выхода
+// могла не успеть).
+ipcMain.handle('session:save', (_event, s) => {
+  try {
+    const left = s && typeof s.left === 'string' ? s.left : null;
+    const right = s && typeof s.right === 'string' ? s.right : null;
+    fsSync.writeFileSync(sessionFilePath(), JSON.stringify({ left, right }, null, 2));
+    return true;
+  } catch (err) { console.log('session:save:', err.message); return false; }
+});
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -68,11 +95,18 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  // Файлы из командной строки при старте (diffdesk файлA файлB): читаем после
-  // загрузки страницы и передаём рендереру (loadTextInto в renderer.js).
+  // При старте: файлы из командной строки (diffdesk файлA файлB) имеют
+  // приоритет; иначе — восстановление сессии (пути из предыдущего запуска).
+  // Оба случая читаются после загрузки страницы (loadTextInto в renderer.js).
   win.webContents.once('did-finish-load', async () => {
-    try { const args = await cliFileArgs(process.argv); if (args.length) await sendCliFiles(win, args); }
-    catch (err) { console.log('CLI-открытие:', err.message); }
+    try {
+      const args = await cliFileArgs(process.argv);
+      if (args.length) { await sendCliFiles(win, args); return; }
+      const sess = loadSession();
+      if (sess && (sess.left || sess.right)) {
+        await sendCliFiles(win, [sess.left, sess.right].filter(Boolean), 'restore');
+      }
+    } catch (err) { console.log('CLI-открытие:', err.message); }
   });
 
   // Страховка от перехода/открытия сторонних страниц из окна приложения

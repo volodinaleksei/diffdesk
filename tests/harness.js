@@ -968,6 +968,54 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_SESSION) {
+      // Персистентность: main при старте (без CLI-файлов) читает
+      // userData/diffdesk-session.json и восстанавливает панели. Файлы и
+      // session.json создаёт ci-ui.sh; здесь сверяем пути и строки с диском.
+      // Без session.json (или пустые пути) — сценарий пропускается (skip).
+      const sessFile = path.join(app.getPath('userData'), 'diffdesk-session.json');
+      let expLeft = null, expRight = null;
+      try {
+        const j = JSON.parse(await fs.readFile(sessFile, 'utf8'));
+        expLeft = typeof j.left === 'string' ? j.left : null;
+        expRight = typeof j.right === 'string' ? j.right : null;
+      } catch { /* файла нет — skip */ }
+      let ok = true, detail = 'нет session.json';
+      if (expLeft || expRight) {
+        // ждём, пока панели восстановятся: пути в state.files совпали с сессией
+        let s = {};
+        for (let i = 0; i < 40; i++) {   // ~10 секунд опроса
+          const st = await win.webContents.executeJavaScript(`JSON.stringify({
+            l: state.files.left && state.files.left.path,
+            r: state.files.right && state.files.right.path,
+          })`);
+          s = JSON.parse(st);
+          const haveL = expLeft ? s.l === expLeft : true;
+          const haveR = expRight ? s.r === expRight : true;
+          if (haveL && haveR) break;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        // строки панелей == строкам файлов с диска (нормализация EOL как в
+        // loadTextInto: \r\n|\n\r|\r -> \n, сравнение через join('\n'))
+        const diskEq = async (side, file) => {
+          const disk = (await fs.readFile(file, 'utf8')).replace(/\r\n|\n\r|\r/g, '\n');
+          const panel = await win.webContents.executeJavaScript(`JSON.stringify(state.${side}.lines)`);
+          return JSON.parse(panel).join('\n') === disk;
+        };
+        const linesL = expLeft ? await diskEq('left', expLeft) : true;
+        const linesR = expRight ? await diskEq('right', expRight) : true;
+        ok = (expLeft ? s.l === expLeft : true) && (expRight ? s.r === expRight : true)
+          && linesL && linesR;
+        detail = 'paths=' + JSON.stringify(s) + ' expL=' + expLeft + ' expR=' + expRight
+          + ' linesL=' + linesL + ' linesR=' + linesR;
+      }
+      console.log('SESSION PASS:', ok, ok ? '' : '(' + detail + ')');
+      const imgS = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-session-shot.png'), imgS.toPNG());
+      console.log('SESSION_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

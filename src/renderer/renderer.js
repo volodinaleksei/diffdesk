@@ -697,6 +697,7 @@ function swapText() {
     L.path.textContent = (state.files.left && state.files.left.path) || '';
     Rt.path.textContent = (state.files.right && state.files.right.path) || '';
   });
+  saveSession();   // персистентность: пути панелей поменялись местами
   state.cur = -1;
   statusMsg('Тексты меняны местами');
   refreshDiffView(true);
@@ -913,6 +914,7 @@ async function loadTextInto(side, text, filePath) {
       state[side].savedLines = state[side].lines.slice();
       sideEls[side].path.textContent = filePath || '';
     });
+    saveSession();   // персистентность: путь панели изменился
     await doRefresh();
   } finally { setBusy(false); }
 }
@@ -935,6 +937,23 @@ window.api.onCliFiles(async (files) => {
   statusMsg('Открыто из командной строки: ' + files.map((f) => f.path).join(', '));
 });
 window.api.onCliFilesError((msg) => { statusMsg('Ошибка: ' + msg); });
+// Персистентность: шлём пути в main (debounce), main держит JSON в userData.
+let sessionSaveTimer = null;
+function saveSession() {
+  const left = state.files.left ? state.files.left.path : null;
+  const right = state.files.right ? state.files.right.path : null;
+  if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
+  sessionSaveTimer = setTimeout(() => { window.api.saveSession({ left, right }); }, 400);
+}
+// Восстановление сессии (пути из предыдущего запуска).
+window.api.onRestoreFiles(async (files) => {
+  if (!files || !files.length) return;
+  for (let i = 0; i < files.length && i < 2; i++) {
+    await loadTextInto(i === 0 ? 'left' : 'right', files[i].text, files[i].path);
+  }
+  statusMsg('Восстановлена сессия: ' + files.map((f) => f.path).join(', '));
+});
+window.api.onRestoreFilesError((msg) => { statusMsg('Ошибка: ' + msg); });
 async function saveFile(side, saveAs) {
   const f = state.files[side];
   try {
@@ -947,6 +966,7 @@ async function saveFile(side, saveAs) {
     // записанное = эталонное: панель чистая
     state[side].savedLines = state[side].lines.slice();
     sideEls[side].path.textContent = target;
+    saveSession();   // персистентность: путь панели изменился
     updateDirtyIndicators();
     statusMsg(`Сохранён ${target}`);
   } catch (err) { statusMsg('Ошибка: ' + err.message); }
@@ -1019,6 +1039,7 @@ $('btn-clear').addEventListener('click', () => {
     state.right.savedLines = state.right.lines.slice();
     L.path.textContent = Rt.path.textContent = '';
   });
+  saveSession();   // персистентность: пути очищены
   state.cur = -1;
   refreshDiffView();
 });
@@ -1365,6 +1386,7 @@ window.api.onMenuAction(async (action, side) => {
       state.files[side] = null;
       state[side].savedLines = state[side].lines.slice();
       sideEls[side].path.textContent = '';
+      saveSession();   // персистентность: путь панели очищен
       state.cur = -1;
       refreshDiffView();
       updateDirtyIndicators();
