@@ -1,7 +1,7 @@
-# CI: тесты diff-движка (Node), линт и критический npm-audit.
-# Бинарник Electron для этого не нужен (ELECTRON_SKIP_BINARY_DOWNLOAD):
-# UI-сценарии харнесса требуют Xvfb и реальных кликов — остаются локальными
-# (tests/harness.js, env DIFFDESK_SHOT=1).
+# CI: тесты diff-движка (Node), линт, критический npm-audit и прогон
+# UI-сценариев харнесса под Xvfb (tests/harness.js, DIFFDESK_SHOT=1).
+# Двор `test` не нужен бинарник Electron (ELECTRON_SKIP_BINARY_DOWNLOAD);
+# job `ui` (после тестов движка) ставит бинарник и гоняет сценарии под Xvfb.
 name: test
 on:
   push:
@@ -26,3 +26,25 @@ jobs:
         run: npm run lint
       - name: 'npm audit (fail на critical)'
         run: npm audit --audit-level=critical
+  ui:
+    # UI-сценарии харнесса под Xvfb (scripts/ci-ui.sh): реальные клики и
+    # скроллы, прогон последовательный (single-instance lock), CLOSEGUARD-
+    # сценарии — по таймауту. Нужен бинарник Electron — без skip на установке.
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 'npm ci (с бинарником Electron)'
+        run: npm ci
+      - name: 'UI-сценарии харнесса (Xvfb)'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libnss3 libnspr4 libatk-bridge2.0-0 libgtk-3-0 \
+            libgbm1 libasound2 libxss1 libxtst6
+          npx electron --version
+          bash scripts/ci-ui.sh
