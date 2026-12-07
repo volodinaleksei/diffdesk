@@ -461,10 +461,12 @@ function applyRows(rows) {
 
 function renderPlain() {
   // в edit-режиме textarea видна, view не нужен, но номерная колонка — да;
-  // переносы длинных строк в textarea учитываем так же, как в diff-режиме
+  // переносы длинных строк в textarea учитываем так же, как в diff-режиме.
+  // Номерная колонка через кэш: renderPlain дёргается на КАЖДОМ focus, а
+  // нумерация от фокуса не зависит (см. setPlainGutter)
   const wrapL = L.input.closest('.edit-wrap');
-  L.gutter.innerHTML = plainGutterHtml(state.left.lines, L.input);
-  Rt.gutter.innerHTML = plainGutterHtml(state.right.lines, Rt.input);
+  setPlainGutter('left');
+  setPlainGutter('right');
   updateLayerWidths();   // nowrap: ширина textarea по scrollWidth — до замера clientWidth в marks
   renderEditMarks();
   autoGrow(L.input); autoGrow(Rt.input);
@@ -527,6 +529,8 @@ function renderEditMarks() {
 
 // Номера для edit-режима: mirror-слой с теми же стилями переноса, что и
 // textarea, считает сколько визуальных строк занимает каждая логическая.
+// ДОРОГО: innerHTML на все строки + offsetHeight каждой (вынужденный
+// reflow) — поэтому результат кэшируем (setPlainGutter ниже).
 let mirrorEl = null;
 function plainGutterHtml(lines, ta) {
   if (!mirrorEl) {
@@ -551,6 +555,27 @@ function plainGutterHtml(lines, ta) {
     for (let k = 1; k < n; k++) cells.push('<div class="gut-cell"></div>');
   });
   return cells.join('');
+}
+
+// Кэш plain-gutter: renderPlain вызывается на каждом focus/blur, но нумерация
+// зависит только от (1) массива строк — state[side].lines при любой правке
+// ЗАМЕНЯЕТСЯ целиком, мутации на месте не бывает; (2) ширины textarea
+// clientWidth — от неё зависят переносы; (3) размера шрифта fontScale.
+// Фокус ничего из этого не меняет — переиспользуем разметку, не запуская
+// дорогой замер mirror-слоя. Сравнение gutter.innerHTML ниже нужно: в diff-режиме
+// updateGutterLayout перезаписывает gutter, и при возврате в edit-режим
+// кэшированные номера надо восстановить, хотя кэш и актуален.
+const plainGutterCache = { left: null, right: null };
+function setPlainGutter(side) {
+  const els = sideEls[side];
+  const lines = state[side].lines;
+  const w = els.input.clientWidth;
+  let c = plainGutterCache[side];
+  if (!c || c.lines !== lines || c.width !== w || c.fontScale !== fontScale) {
+    c = { lines, width: w, fontScale, html: plainGutterHtml(lines, els.input) };
+    plainGutterCache[side] = c;
+  }
+  if (els.gutter.innerHTML !== c.html) els.gutter.innerHTML = c.html;
 }
 
 // ---------- история изменений (Ctrl+Z / Ctrl+Y) ----------
