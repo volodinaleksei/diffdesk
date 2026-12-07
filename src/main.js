@@ -22,6 +22,9 @@ function createWindow() {
     minHeight: 560,
     title: 'DiffDesk — сравнение текста',
     autoHideMenuBar: true,
+    // фон окна в цвет приложения (--bg из style.css): без этого при старте
+    // до загрузки/раскрытия CSS видна белая вспышка
+    backgroundColor: '#1e1f24',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
