@@ -45,6 +45,10 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             xvfb libnss3 libnspr4 libatk-bridge2.0-0 libgtk-3-0 \
-            libgbm1 libasound2 libxss1 libxtst6
+            libgbm1 libxss1 libxtst6
+          # libasound2 в Ubuntu 24.04+ — виртуальный пакет (64-bit time_t),
+          # настоящий — libasound2t64; фолбэк для старых дистрибутивов
+          sudo apt-get install -y --no-install-recommends libasound2t64 \
+            || sudo apt-get install -y --no-install-recommends libasound2
           npx electron --version
           bash scripts/ci-ui.sh
