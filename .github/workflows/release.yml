@@ -79,7 +79,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION }}
-          files: dist/*
+          files: dist/*.exe
           generate_release_notes: true
           fail_on_unmatched_files: true
         env:
