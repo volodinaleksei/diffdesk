@@ -50,5 +50,9 @@ jobs:
           # настоящий — libasound2t64; фолбэк для старых дистрибутивов
           sudo apt-get install -y --no-install-recommends libasound2t64 \
             || sudo apt-get install -y --no-install-recommends libasound2
+          # Electron SUID-песочница: npm распакует chrome-sandbox без setuid,
+          # и electron абортится (SIGTRAP). Делаем root:root + mode 4755.
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
           npx electron --version
           bash scripts/ci-ui.sh
