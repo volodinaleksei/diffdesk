@@ -2,6 +2,13 @@
   "name": "diffdesk",
   "version": "0.1.0",
   "description": "DiffDesk — текстовый diff для Windows (аналог diffchecker.com) с применением изменений прямо в интерфейсе",
+  "author": "Alexey Volodin",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/volodinaleksei/diffdesk.git"
+  },
+  "homepage": "https://github.com/volodinaleksei/diffdesk",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -23,6 +30,9 @@
       "src/**/*",
       "package.json"
     ]
+  },
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
