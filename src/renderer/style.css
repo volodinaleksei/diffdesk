@@ -262,7 +262,9 @@ main { flex: 1; display: flex; min-height: 0; }
    края строки: не сдвигает раскладку и не разъезжается с глифами textarea */
 .edit-wrap:not(.diffmode) .em-btns {
   position: absolute; right: 6px; top: 0; z-index: 2; pointer-events: auto;
-  opacity: .55;
+  /* .55 давал 2.23:1 (тёмная) / 2.06:1 (светлая) для стрелок ⇐⇒ — ниже
+     WCAG 3:1 для UI-компонентов; .8 — 3.18 / 3.02:1, hover всё равно 1 */
+  opacity: .8;
 }
 .edit-wrap:not(.diffmode) .em-btns:hover { opacity: 1; }
 
