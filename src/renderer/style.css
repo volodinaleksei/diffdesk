@@ -97,6 +97,8 @@ button, select {
   padding: 4px 10px; font: inherit; cursor: pointer;
 }
 button:hover, select:hover { border-color: var(--accent); }
+/* видимый фокус для клавиатурной навигации по всем контролам toolbar */
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button:disabled { opacity: .4; cursor: default; }
 button.mini { padding: 2px 8px; font-size: 12px; }
 button.accept-col { color: var(--ins-fg); }
@@ -112,7 +114,8 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
   background: var(--panel2); color: var(--fg);
   border: 1px solid var(--border); border-radius: 5px;
 }
-.search:focus { border-color: var(--accent); outline: none; }
+.search:focus { border-color: var(--accent); }
+.search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .search-count {
   font-size: 11px; color: var(--muted); min-width: 36px; text-align: center;
   font-variant-numeric: tabular-nums;
