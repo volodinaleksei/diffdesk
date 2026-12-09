@@ -249,7 +249,6 @@ main { flex: 1; display: flex; min-height: 0; }
 .diffview .ins  { background: var(--ins-bg); color: var(--ins-fg); border-radius: 2px; }
 .diffview .del  { background: var(--del-bg); color: var(--del-fg); border-radius: 2px; }
 .diffview .mv   { background: var(--mv-bg); color: var(--mv-fg); border-radius: 2px; }
-.diffview .mod  { background: var(--mod-line); }
 .diffview .ph   { background: repeating-linear-gradient(45deg, var(--ph-a), var(--ph-a) 4px, var(--ph-b) 4px, var(--ph-b) 8px); }
 .diffview .ph.has-badge { background: var(--badge-bg); }
 /* фоновые отметки для edit-режима (слой под textarea): только фон строки,
