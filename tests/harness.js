@@ -351,9 +351,17 @@ function attach(win) {
         gut: Math.round(document.getElementById('left-gutter').scrollTop),
       })`);
       console.log('LOADSCROLL afterBlur:', s2);
-      // второй путь: diff-режим, скролл вниз -> пересчёт от загрузки справа
+      // второй путь: diff-режим, скролл вниз -> пересчёт от загрузки справа.
+      // После смены режима reassertScroll(~500мс) на каждом кадре переутверждает
+      // lastScrollY, поэтому фиксированные 100мс ненадёжны: на медленном раннере
+      // позиция откатывалась к прежним 2400. Ждём, пока scrollTop=3000 устоится.
       await win.webContents.executeJavaScript(`document.getElementById('left-view').scrollTop = 3000; true;`);
-      await new Promise((r) => setTimeout(r, 100));
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        const v = await win.webContents.executeJavaScript(`Math.round(document.getElementById('left-view').scrollTop)`);
+        if (v >= 2995) break;                              // устоялось
+        await win.webContents.executeJavaScript(`document.getElementById('left-view').scrollTop = 3000; true;`);
+      }
       await win.webContents.executeJavaScript(`
         (() => {
           const mk = (n) => Array.from({length: n}, (_, i) => 'line ' + i + ' ' + 'содержимое '.repeat(6) + (i % 40 === 7 ? ' X' : '')).join('\\n');
