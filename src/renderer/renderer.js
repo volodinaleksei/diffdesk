@@ -142,17 +142,17 @@ function applyButtonsHtml(blockId) {
          `<button type="button" class="apply-btn" data-act="to-right" data-block="${blockId}" title="→ Принять левое в правое (Alt+→)" aria-label="Принять левое в правое">⇒</button>`;
 }
 
-// подпись «Text moved...» как у diffchecker: куда перемещён блок и % сходства
+// подпись перемещённого блока (как у diffchecker): куда/откуда перемещён и % сходства
 function moveBadgeHtml(block) {
   if (block.movedTo) {
     const target = state.blocks[block.movedTo.blockId];
     const line = target ? target.rFrom + 1 : '?';
-    return `<span class="move-badge" data-goto="${block.movedTo.blockId}" title="Показать, куда перемещено">Text moved with changes to line ${line} (${Math.round(block.movedTo.sim * 1000) / 10}% similarity)</span>`;
+    return `<span class="move-badge" data-goto="${block.movedTo.blockId}" title="Показать, куда перемещено">Перемещён с изменениями в строку ${line} (${Math.round(block.movedTo.sim * 1000) / 10}% сходства)</span>`;
   }
   if (block.movedFrom) {
     const src = state.blocks[block.movedFrom.blockId];
     const line = src ? src.lFrom + 1 : '?';
-    return `<span class="move-badge" data-goto="${block.movedFrom.blockId}" title="Показать, откуда перемещено">Text moved here with changes from line ${line} (${Math.round(block.movedFrom.sim * 1000) / 10}% similarity)</span>`;
+    return `<span class="move-badge" data-goto="${block.movedFrom.blockId}" title="Показать, откуда перемещено">Перемещён сюда с изменениями из строки ${line} (${Math.round(block.movedFrom.sim * 1000) / 10}% сходства)</span>`;
   }
   return '';
 }
