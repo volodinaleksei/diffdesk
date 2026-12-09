@@ -960,8 +960,8 @@ window.api.onRestoreFilesError((msg) => { statusMsg('Ошибка: ' + msg); });
 // Значения переменных темы (тёмная/светлая) — как в style.css; экспорт
 // фиксирует ТЕКУЩУЮ тему (document.documentElement.dataset.theme).
 const EXPORT_VARS = {
-  dark:  { bg: '#1e1f24', fg: '#d8dae0', muted: '#8b8f9a', border: '#3a3d47', insBg: '#1d4a2b', insFg: '#7ee2a0', delBg: '#552323', delFg: '#f0908c', mvBg: '#1d3a55', mvFg: '#7db8e8', modLine: '#4a3a1e', phA: '#2a2c33', phB: '#232429', gutterFg: '#858a93' },
-  light: { bg: '#f2f3f6', fg: '#2b2d33', muted: '#6b7078', border: '#d3d6dd', insBg: '#d4efdb', insFg: '#1c6b33', delBg: '#fbe1df', delFg: '#a93832', mvBg: '#dbeafe', mvFg: '#2563a8', modLine: '#f0d9a0', phA: '#e9ebef', phB: '#f3f4f7', gutterFg: '#858a93' },
+  dark:  { bg: '#1e1f24', fg: '#d8dae0', muted: '#8b8f9a', border: '#3a3d47', insBg: '#1d4a2b', insFg: '#7ee2a0', delBg: '#552323', delFg: '#f0908c', mvBg: '#1d3a55', mvFg: '#7db8e8', phA: '#2a2c33', phB: '#232429', gutterFg: '#858a93' },
+  light: { bg: '#f2f3f6', fg: '#2b2d33', muted: '#6b7078', border: '#d3d6dd', insBg: '#d4efdb', insFg: '#1c6b33', delBg: '#fbe1df', delFg: '#a93832', mvBg: '#dbeafe', mvFg: '#2563a8', phA: '#e9ebef', phB: '#f3f4f7', gutterFg: '#858a93' },
 };
 
 // buildDiffHtml() — standalone-HTML текущего diff: ОБЕ панели с подсветкой.
@@ -1007,8 +1007,7 @@ function buildDiffHtml() {
     + 'td.ln.ph{background:repeating-linear-gradient(45deg,' + t.phA + ',' + t.phA + ' 4px,' + t.phB + ' 4px,' + t.phB + ' 8px)}'
     + 'td.ln .ins{background:' + t.insBg + ';color:' + t.insFg + ';border-radius:2px}'
     + 'td.ln .del{background:' + t.delBg + ';color:' + t.delFg + ';border-radius:2px}'
-    + 'td.ln .mv{background:' + t.mvBg + ';color:' + t.mvFg + ';border-radius:2px}'
-    + 'td.ln .mod{background:' + t.modLine + '}';
+    + 'td.ln .mv{background:' + t.mvBg + ';color:' + t.mvFg + ';border-radius:2px}';
   return '<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">'
     + '<title>DiffDesk — ' + esc(leftName) + ' ⟷ ' + esc(rightName) + '</title>'
     + '<style>' + css + '</style></head><body>'
