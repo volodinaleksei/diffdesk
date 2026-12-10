@@ -1,17 +1,15 @@
-# Release: по тегу v* (или вручную, workflow_dispatch) собирает Windows-
-# сборку (NSIS-инсталлятор + portable) на windows-latest и публикует
-# артефакты в GitHub Release. Сначала — гейт: тесты движка, линт, audit.
-# Версия релиза берётся из тега (v<версия>); при ручном запуске — из
-# input `version`, а при его отсутствии — из package.json. package.json
-# синхронизируется с версией, чтобы артефакт всегда соответствовал релизу.
+# Release: ТОЛЬКО вручную (workflow_dispatch) — сборка Windows (NSIS-инсталлятор
+# + portable) на windows-latest, артефакты в GitHub Release. Сначала — гейт:
+# тесты движка, линт, audit. Push тега v* релиз НЕ запускает (чтобы сборка
+# не гонялась без явного решения).
+# Версия: input `version`, при его отсутствии — из package.json; workflow
+# сам форсит тег v<версия> на HEAD перед публикацией.
 name: release
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия релиза (по умолчанию: из тега, иначе из package.json)'
+        description: 'Версия релиза (по умолчанию: из package.json)'
         required: false
         default: ''
         type: string
