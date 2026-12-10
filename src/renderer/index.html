@@ -46,7 +46,7 @@
       </div>
     </section>
 
-    <section class="sb-group">
+    <section class="sb-group sb-last">
       <div class="sb-title">Отличия</div>
       <div class="nav-group">
         <button id="btn-prev" title="Предыдущее отличие (Alt+↑)" aria-label="Предыдущее отличие">&#9650;</button>
@@ -59,21 +59,14 @@
       </div>
       <button id="btn-swap-text" class="sb-btn" title="Перенести правый текст в левый и наоборот">&#8644; Обменять тексты</button>
     </section>
-
-    <section class="sb-group sb-last">
-      <div class="sb-title">Оформление</div>
-      <select id="theme" class="sb-select" title="Тема оформления">
-        <option value="system">Системная</option>
-        <option value="dark">Тёмная</option>
-        <option value="light">Светлая</option>
-      </select>
-    </section>
   </aside>
 
   <main>
     <section class="pane" id="pane-left">
       <div class="pane-head">
         <span class="pane-title">Оригинал</span>
+        <span class="cnt-pill cnt-del" id="left-count" hidden></span>
+        <span class="pane-lines" id="left-lines"></span>
         <span class="file-label" id="left-path"></span>
         <button class="mini" id="left-open" title="Открыть файл (Ctrl+O)">Файл</button>
         <button class="mini" id="left-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>
@@ -90,6 +83,8 @@
     <section class="pane" id="pane-right">
       <div class="pane-head">
         <span class="pane-title">Изменённый</span>
+        <span class="cnt-pill cnt-ins" id="right-count" hidden></span>
+        <span class="pane-lines" id="right-lines"></span>
         <span class="file-label" id="right-path"></span>
         <button class="mini" id="right-open" title="Открыть файл (Ctrl+O)">Файл</button>
         <button class="mini" id="right-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>

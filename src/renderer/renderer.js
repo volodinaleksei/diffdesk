@@ -730,10 +730,28 @@ function scrollToBlock(blk) {
   const top = target.offsetTop - Rt.view.clientHeight / 2;
   syncScroll(Math.max(0, top));
 }
+// Русская согласование числительного: pluralRu(n, 'строка', 'строки', 'строк')
+function pluralRu(n, one, few, many) {
+  const m = n % 100;
+  if (m >= 11 && m <= 19) return many;
+  const d = n % 10;
+  return d === 1 ? one : (d >= 2 && d <= 4 ? few : many);
+}
 function updateCounter() {
   $('diff-counter').textContent = state.blocks.length
     ? `${state.cur + 1}/${state.blocks.length}`
     : '0/0';
+  // пилюли в заголовках панелей (как в эталоне): удалено = сумма строк левой
+  // части блоков, добавлено = сумма правой; изменённые блоки считаются с обеих
+  // сторон (по движку это del+ins-пара)
+  let del = 0, ins = 0;
+  for (const b of state.blocks) { del += b.lCount; ins += b.rCount; }
+  const lp = $('left-count'), rp = $('right-count');
+  lp.hidden = del === 0; rp.hidden = ins === 0;
+  lp.textContent = del ? `\u2212 ${del} ${pluralRu(del, 'удаление', 'удаления', 'удалений')}` : '';
+  rp.textContent = ins ? `+ ${ins} ${pluralRu(ins, 'добавление', 'добавления', 'добавлений')}` : '';
+  $('left-lines').textContent = `${state.left.lines.length} ${pluralRu(state.left.lines.length, 'строка', 'строки', 'строк')}`;
+  $('right-lines').textContent = `${state.right.lines.length} ${pluralRu(state.right.lines.length, 'строка', 'строки', 'строк')}`;
 }
 
 // ---------- перевод строк ----------
@@ -1147,33 +1165,9 @@ $('right-save').addEventListener('click', (e) => saveFile('right', e.ctrlKey));
 $('left-paste').addEventListener('click', () => pasteFromClipboard('left'));
 $('right-paste').addEventListener('click', () => pasteFromClipboard('right'));
 
-// ---------- тема: системная / тёмная / светлая ----------
-// 'system' (по умолчанию) следует системной теме ОС (prefers-color-scheme);
-// фактическая палитра определяется атрибутом data-theme на <html>
-// (без атрибута — тёмная, см. style.css). Выбор запоминается в localStorage.
-const THEME_KEY = 'diffdesk.theme';
-const themeSel = $('theme');
-const sysScheme = window.matchMedia('(prefers-color-scheme: light)');
-let themePref = 'system';
-try {
-  const saved = localStorage.getItem(THEME_KEY);
-  if (saved === 'system' || saved === 'dark' || saved === 'light') themePref = saved;
-} catch { /* приватный режим — оставляем 'system' */ }
-
-function applyTheme() {
-  const eff = themePref === 'system' ? (sysScheme.matches ? 'light' : 'dark') : themePref;
-  document.documentElement.dataset.theme = eff;
-}
-themeSel.value = themePref;
-applyTheme();
-themeSel.addEventListener('change', () => {
-  themePref = themeSel.value;
-  try { localStorage.setItem(THEME_KEY, themePref); } catch { /* без сохранения */ }
-  applyTheme();
-});
-// переключение темы ОС в режиме «Системная» — применяем сразу, без перезапуска
-if (sysScheme.addEventListener) sysScheme.addEventListener('change', applyTheme);
-else sysScheme.addListener(applyTheme); // старые Chromium
+// ---------- тема ----------
+// Тема одна — тёмная (палитра :root в style.css, фона окна в main.js).
+// Светлая тема убрана; data-theme нигде не выставляется.
 
 // ---------- поиск по тексту (Ctrl+F) ----------
 // Ищем ПО СТРОКАМ в тексте обеих панелей (без учёта регистра): отмечаем

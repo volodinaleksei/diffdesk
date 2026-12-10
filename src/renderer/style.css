@@ -23,43 +23,14 @@
   --em-mv-bg: rgba(29, 58, 85, .75);
   /* placeholder'ы: поле поиска лежит на --panel2 (#2d2f38), где старый
      #8b8f9a давал 4.12:1 (ниже WCAG AA); #a2a6b1 — 5.48:1 на --panel2 и
-     6.76:1 на --bg. Светлая тема: #5f6570 — 5.38:1 на --panel2 (не менять) */
+     6.76:1 на --bg */
   --placeholder: #a2a6b1;
   /* контраст к --panel ≈ 4.3:1 (WCAG): #565a66 давал 2.2:1 — номера были
-     почти невидимы; тот же цвет, что в светлой теме (3.5:1 там) */
+     почти невидимы */
   --gutter-fg: #858a93;
   --apply-bg: #223047;
   --spinner-track: #2b3a55;
   --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
-}
-/* Светлая тема (атрибут выставляет JS: renderer.js) */
-:root[data-theme="light"] {
-  --bg: #f2f3f6;
-  --panel: #ffffff;
-  --panel2: #f4f5f8;
-  --border: #d3d6dd;
-  --fg: #2b2d33;
-  --muted: #6b7078;
-  --ins-bg: #d4efdb;
-  --ins-fg: #1c6b33;
-  --del-bg: #fbe1df;
-  --del-fg: #a93832;
-  --mod-line: #f0d9a0;
-  --accent: #2f6fd6;
-  --mv-bg: #dbeafe;
-  --mv-fg: #2563a8;
-  --ph-a: #e9ebef;
-  --ph-b: #f3f4f7;
-  --badge-bg: #eaf3fc;
-  --badge-border: #a9c8e8;
-  --em-del-bg: rgba(251, 214, 211, .8);
-  --em-ins-bg: rgba(200, 235, 212, .8);
-  --em-mod-bg: rgba(240, 217, 160, .65);
-  --em-mv-bg: rgba(205, 226, 248, .8);
-  --placeholder: #5f6570;
-  --gutter-fg: #858a93;
-  --apply-bg: #e6eefb;
-  --spinner-track: #b9cbe8;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
@@ -107,17 +78,17 @@ footer { border-bottom: none; border-top: 1px solid var(--border); color: var(--
   gap: 10px; font-size: 12px; color: var(--fg); cursor: pointer; user-select: none; }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
 .switch .track {
-  flex: none; width: 34px; height: 18px; border-radius: 10px;
+  flex: none; width: 38px; height: 20px; border-radius: 11px;
   background: var(--panel2); border: 1px solid var(--border);
   position: relative; transition: background .15s ease, border-color .15s ease;
 }
 .switch .track::after {
   content: ""; position: absolute; top: 2px; left: 2px;
-  width: 13px; height: 13px; border-radius: 50%; background: var(--muted);
+  width: 15px; height: 15px; border-radius: 50%; background: var(--muted);
   transition: left .15s ease, background .15s ease;
 }
 .switch input:checked + .track { background: var(--accent); border-color: var(--accent); }
-.switch input:checked + .track::after { left: 18px; background: #fff; }
+.switch input:checked + .track::after { left: 20px; background: #fff; }
 .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* кнопки «принять во всё» — цветные пилюли, семантически те же, что в заголовках панелей:
    левое (старый вариант) — красная, правое (новый) — зелёная */
@@ -195,6 +166,18 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
   flex-wrap: wrap;
 }
 .pane-title { font-weight: 600; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+/* пилюли счётчиков в заголовках панелей (как в эталоне): удалено/добавлено */
+.cnt-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 8px; border-radius: 10px; border: 1px solid;
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  flex: none; user-select: none; white-space: nowrap;
+}
+.cnt-pill[hidden] { display: none; }
+.cnt-del { background: var(--del-bg); border-color: var(--del-fg); color: var(--del-fg); }
+.cnt-ins { background: var(--ins-bg); border-color: var(--ins-fg); color: var(--ins-fg); }
+/* число строк в панели — тихо, справа от пилюли */
+.pane-lines { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .file-label {
   flex: 1; font-size: 11px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -359,6 +342,3 @@ body.busy, body.busy * { cursor: progress; }
 .lg-ins { background: var(--ins-bg); border: 1px solid var(--ins-fg); }
 .lg-mod { background: var(--mod-line); }
 .lg-mv { background: var(--mv-bg); border: 1px solid var(--mv-fg); }
-
-/* селектор темы в шапке — компактнее обычных контролов */
-#theme { padding: 4px 6px; font-size: 12px; }
