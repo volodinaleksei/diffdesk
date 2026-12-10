@@ -1165,9 +1165,33 @@ $('right-save').addEventListener('click', (e) => saveFile('right', e.ctrlKey));
 $('left-paste').addEventListener('click', () => pasteFromClipboard('left'));
 $('right-paste').addEventListener('click', () => pasteFromClipboard('right'));
 
-// ---------- тема ----------
-// Тема одна — тёмная (палитра :root в style.css, фона окна в main.js).
-// Светлая тема убрана; data-theme нигде не выставляется.
+// ---------- тема: системная / тёмная / светлая ----------
+// 'system' (по умолчанию) следует системной теме ОС (prefers-color-scheme);
+// фактическая палитра определяется атрибутом data-theme на <html>
+// (без атрибута — тёмная, см. style.css). Выбор запоминается в localStorage.
+const THEME_KEY = 'diffdesk.theme';
+const themeSel = $('theme');
+const sysScheme = window.matchMedia('(prefers-color-scheme: light)');
+let themePref = 'system';
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === 'system' || saved === 'dark' || saved === 'light') themePref = saved;
+} catch { /* приватный режим — оставляем 'system' */ }
+
+function applyTheme() {
+  const eff = themePref === 'system' ? (sysScheme.matches ? 'light' : 'dark') : themePref;
+  document.documentElement.dataset.theme = eff;
+}
+themeSel.value = themePref;
+applyTheme();
+themeSel.addEventListener('change', () => {
+  themePref = themeSel.value;
+  try { localStorage.setItem(THEME_KEY, themePref); } catch { /* без сохранения */ }
+  applyTheme();
+});
+// переключение темы ОС в режиме «Системная» — применяем сразу, без перезапуска
+if (sysScheme.addEventListener) sysScheme.addEventListener('change', applyTheme);
+else sysScheme.addListener(applyTheme); // старые Chromium
 
 // ---------- поиск по тексту (Ctrl+F) ----------
 // Ищем ПО СТРОКАМ в тексте обеих панелей (без учёта регистра): отмечаем

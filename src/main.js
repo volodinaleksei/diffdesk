@@ -1,5 +1,5 @@
 // DiffDesk — главный процесс Electron
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, nativeTheme } = require('electron');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const path = require('path');
@@ -81,9 +81,9 @@ function createWindow() {
     minHeight: 560,
     title: 'DiffDesk — сравнение текста',
     autoHideMenuBar: true,
-    // фон окна в цвет приложения (--bg из style.css): без этого при старте
-    // до загрузки/раскрытия CSS видна белая вспышка
-    backgroundColor: '#1e1f24',
+    // фон окна в цвет приложения (--bg из style.css, светлая/тёмная по системной
+    // теме): без этого при старте до загрузки/раскрытия CSS видна белая вспышка
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1f24' : '#f2f3f6',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

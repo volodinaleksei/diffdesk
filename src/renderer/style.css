@@ -32,6 +32,36 @@
   --spinner-track: #2b3a55;
   --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
 }
+/* Светлая тема (атрибут выставляет JS: renderer.js) */
+:root[data-theme="light"] {
+  --bg: #f2f3f6;
+  --panel: #ffffff;
+  --panel2: #f4f5f8;
+  --border: #d3d6dd;
+  --fg: #2b2d33;
+  --muted: #6b7078;
+  --ins-bg: #d4efdb;
+  --ins-fg: #1c6b33;
+  --del-bg: #fbe1df;
+  --del-fg: #a93832;
+  --mod-line: #f0d9a0;
+  --accent: #2f6fd6;
+  --mv-bg: #dbeafe;
+  --mv-fg: #2563a8;
+  --ph-a: #e9ebef;
+  --ph-b: #f3f4f7;
+  --badge-bg: #eaf3fc;
+  --badge-border: #a9c8e8;
+  --em-del-bg: rgba(251, 214, 211, .8);
+  --em-ins-bg: rgba(200, 235, 212, .8);
+  --em-mod-bg: rgba(240, 217, 160, .65);
+  --em-mv-bg: rgba(205, 226, 248, .8);
+  /* placeholder #5f6570 — 5.38:1 на --panel2 */
+  --placeholder: #5f6570;
+  --gutter-fg: #858a93;
+  --apply-bg: #e6eefb;
+  --spinner-track: #b9cbe8;
+}
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 body {
