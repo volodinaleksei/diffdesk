@@ -670,6 +670,7 @@ function attach(win) {
           marksL, marksR,
           gut: Math.round(document.getElementById('left-gutter').scrollTop),
           wrapTop: Math.round(lw.scrollTop),
+          first19: Math.round(8 + Array.from(lv.children).slice(0, 19).reduce((s, c) => s + c.offsetHeight, 0)),
           rel20: line20 ? Math.round(line20.getBoundingClientRect().top - ta.getBoundingClientRect().top) : 'n/a',
           active: document.activeElement && document.activeElement.id,
         };
@@ -685,6 +686,7 @@ function attach(win) {
         return { wrapTop: Math.round(lw.scrollTop),
                  gut: Math.round(document.getElementById('left-gutter').scrollTop),
                  marksL: lv.querySelectorAll('.line.em-del, .line.em-ins, .line.em-mod, .line.em-mv').length,
+                 first19: Math.round(8 + Array.from(lv.children).slice(0, 19).reduce((s, c) => s + c.offsetHeight, 0)),
                  rel20: line20 ? Math.round(line20.getBoundingClientRect().top - ta.getBoundingClientRect().top) : 'n/a' };
       })()))`);
       console.log('WHEELSYNC E_wheel_edit:', se);
@@ -697,9 +699,9 @@ function attach(win) {
         const marksInEdit = d.editmode && d.vis === 'visible' && d.marksL >= 1 && d.marksR >= 2;
         const wheelSync = e.wrapTop > d.wrapTop + 100 && Math.abs(e.gut - e.wrapTop) <= 2 && e.marksL >= 1;
         // выравнивание фона с textarea: rel20 постоянен в обеих точках и равен
-        // паддинг 8 + 19 визуальных строк*19,5 (строки одинаковые, переносов нет)
-        const expectRel = Math.round(8 + 19.5 * 19);   // паддинг 8 + 19 визуальных строк (379)
-        const aligned = Math.abs(d.rel20 - expectRel) <= 2 && e.rel20 === d.rel20;
+        // паддингу 8 + ФАКТИЧЕСКОЙ сумме высот первых 19 строк слоя (переносы
+        // учитываются — константа 379 из старого layout не работала с сайдбаром)
+        const aligned = Math.abs(d.rel20 - d.first19) <= 2 && Math.abs(e.rel20 - e.first19) <= 2;
         console.log('WHEELSYNC PASS:', viewFollows && clickKeeps && wheel2 && marksInEdit && wheelSync && aligned,
           '(A=' + viewFollows + ', B=' + clickKeeps + ', C=' + wheel2 + ', D marks=' + marksInEdit + ' ' + JSON.stringify(d) + ', E sync=' + wheelSync + ' aligned=' + aligned + ' ' + JSON.stringify(e) + ')');
       }

@@ -7,75 +7,103 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
+<header class="topbar">
   <div class="brand">DiffDesk</div>
-  <button id="btn-swapsides" title="Поменять панели местами">&#8646;</button>
-  <select id="diff-type" title="Тип сравнения">
-    <option value="word">Слово</option>
-    <option value="line">Строка</option>
-    <option value="char">Символ</option>
-  </select>
-  <span id="auto-line-badge" hidden>авто</span>
-  <select id="theme" title="Тема оформления">
-    <option value="system">Системная</option>
-    <option value="dark">Тёмная</option>
-    <option value="light">Светлая</option>
-  </select>
-  <label class="opt"><input type="checkbox" id="opt-ignore-case"> игнорировать регистр</label>
-  <label class="opt"><input type="checkbox" id="opt-ignore-space"> игнорировать пробелы</label>
-  <label class="opt"><input type="checkbox" id="opt-ignore-trailing"> игнорировать пробелы в конце строк</label>
-  <label class="opt" title="Длинные строки: переносить (ползунка нет) или показывать целиком с горизонтальным ползунком"><input type="checkbox" id="opt-wordwrap" checked> перенос</label>
-  <input id="search-input" class="search" type="search" placeholder="Поиск… (Ctrl+F)" aria-label="Поиск по тексту">
-  <span id="search-count" class="search-count" hidden></span>
-  <button type="button" id="search-case" class="search-opt" title="Учёт регистра" aria-label="Учёт регистра" aria-pressed="false">Aa</button>
-  <button type="button" id="search-regex" class="search-opt" title="Регулярное выражение" aria-label="Регулярное выражение" aria-pressed="false">.*</button>
+  <span id="auto-line-badge" class="auto-line-badge" hidden>авто</span>
   <span class="spacer"></span>
-  <div class="nav-group">
-    <button id="btn-prev" title="Предыдущее отличие (Alt+↑)" aria-label="Предыдущее отличие">&#9650;</button>
-    <span id="diff-counter" aria-label="Номер текущего отличия">0/0</span>
-    <button id="btn-next" title="Следующее отличие (Alt+↓)" aria-label="Следующее отличие">&#9660;</button>
-  </div>
-  <span class="spacer"></span>
-  <button id="btn-accept-all-left" title="Принять левое во всё (⇒)">⇒ всё</button>
-  <button id="btn-accept-all-right" title="Принять правое во всё (⇐)">⇐ всё</button>
-  <button id="btn-swap-text" title="Перенести правый текст в левый и наоборот">&#8644;</button>
-  <button id="btn-export-html" title="Экспортировать diff в HTML" aria-label="Экспортировать diff в HTML">HTML</button>
-  <button id="btn-clear">Очистить</button>
+  <button id="btn-export-html" title="Экспортировать diff в HTML" aria-label="Экспортировать diff в HTML">Экспорт</button>
+  <button id="btn-clear" title="Очистить обе панели">Очистить</button>
 </header>
 
-<main>
-  <section class="pane" id="pane-left">
-    <div class="pane-head">
-      <span class="pane-title">Оригинал</span>
-      <span class="file-label" id="left-path"></span>
-      <button class="mini" id="left-open" title="Открыть файл (Ctrl+O)">Файл</button>
-      <button class="mini" id="left-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>
-      <button class="mini" id="left-save" title="Сохранить (Ctrl+S)">Сохранить</button>
-      <button class="mini accept-col" id="left-accept-all" title="Принять правые изменения в этот текст (⇐)">⇐ все</button>
-    </div>
-    <div class="edit-wrap">
-      <pre class="gutter" id="left-gutter"></pre>
-      <div class="diffview" id="left-view" tabindex="0"></div>
-      <textarea id="left-input" spellcheck="false" placeholder="Вставьте или наберите текст..."></textarea>
-    </div>
-  </section>
+<div class="app">
+  <aside class="sidebar" aria-label="Панель управления">
+    <section class="sb-group">
+      <div class="sb-title">Сравнение</div>
+      <select id="diff-type" class="sb-select" title="Тип сравнения">
+        <option value="word">Слово</option>
+        <option value="line">Строка</option>
+        <option value="char">Символ</option>
+      </select>
+      <button id="btn-swapsides" class="sb-btn" title="Поменять панели местами">&#8646; Поменять панели</button>
+    </section>
 
-  <section class="pane" id="pane-right">
-    <div class="pane-head">
-      <span class="pane-title">Изменённый</span>
-      <span class="file-label" id="right-path"></span>
-      <button class="mini" id="right-open" title="Открыть файл (Ctrl+O)">Файл</button>
-      <button class="mini" id="right-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>
-      <button class="mini" id="right-save" title="Сохранить (Ctrl+S)">Сохранить</button>
-      <button class="mini accept-col" id="right-accept-all" title="Принять левые изменения в этот текст (⇒)">⇒ все</button>
-    </div>
-    <div class="edit-wrap">
-      <pre class="gutter" id="right-gutter"></pre>
-      <div class="diffview" id="right-view" tabindex="0"></div>
-      <textarea id="right-input" spellcheck="false" placeholder="Вставьте или наберите другой текст..."></textarea>
-    </div>
-  </section>
-</main>
+    <section class="sb-group">
+      <div class="sb-title">Отображение</div>
+      <label class="switch"><span>игнорировать регистр</span><input type="checkbox" id="opt-ignore-case"><span class="track"></span></label>
+      <label class="switch"><span>игнорировать пробелы</span><input type="checkbox" id="opt-ignore-space"><span class="track"></span></label>
+      <label class="switch"><span>игнорировать пробелы в конце строк</span><input type="checkbox" id="opt-ignore-trailing"><span class="track"></span></label>
+      <label class="switch" title="Длинные строки: переносить (ползунка нет) или показывать целиком с горизонтальным ползунком"><span>перенос длинных строк</span><input type="checkbox" id="opt-wordwrap" checked><span class="track"></span></label>
+    </section>
+
+    <section class="sb-group">
+      <div class="sb-title">Поиск</div>
+      <input id="search-input" class="search" type="search" placeholder="Поиск… (Ctrl+F)" aria-label="Поиск по тексту">
+      <div class="sb-row">
+        <button type="button" id="search-case" class="search-opt" title="Учёт регистра" aria-label="Учёт регистра" aria-pressed="false">Aa</button>
+        <button type="button" id="search-regex" class="search-opt" title="Регулярное выражение" aria-label="Регулярное выражение" aria-pressed="false">.*</button>
+        <span id="search-count" class="search-count" hidden></span>
+        <span class="spacer"></span>
+      </div>
+    </section>
+
+    <section class="sb-group">
+      <div class="sb-title">Отличия</div>
+      <div class="nav-group">
+        <button id="btn-prev" title="Предыдущее отличие (Alt+↑)" aria-label="Предыдущее отличие">&#9650;</button>
+        <span id="diff-counter" aria-label="Номер текущего отличия">0/0</span>
+        <button id="btn-next" title="Следующее отличие (Alt+↓)" aria-label="Следующее отличие">&#9660;</button>
+      </div>
+      <div class="sb-actions">
+        <button id="btn-accept-all-left" class="sb-btn accept-del" title="Принять левое во всё (⇒)">⇒ левое</button>
+        <button id="btn-accept-all-right" class="sb-btn accept-ins" title="Принять правое во всё (⇐)">⇐ правое</button>
+      </div>
+      <button id="btn-swap-text" class="sb-btn" title="Перенести правый текст в левый и наоборот">&#8644; Обменять тексты</button>
+    </section>
+
+    <section class="sb-group sb-last">
+      <div class="sb-title">Оформление</div>
+      <select id="theme" class="sb-select" title="Тема оформления">
+        <option value="system">Системная</option>
+        <option value="dark">Тёмная</option>
+        <option value="light">Светлая</option>
+      </select>
+    </section>
+  </aside>
+
+  <main>
+    <section class="pane" id="pane-left">
+      <div class="pane-head">
+        <span class="pane-title">Оригинал</span>
+        <span class="file-label" id="left-path"></span>
+        <button class="mini" id="left-open" title="Открыть файл (Ctrl+O)">Файл</button>
+        <button class="mini" id="left-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>
+        <button class="mini" id="left-save" title="Сохранить (Ctrl+S)">Сохранить</button>
+        <button class="mini accept-col" id="left-accept-all" title="Принять правые изменения в этот текст (⇐)">⇐ все</button>
+      </div>
+      <div class="edit-wrap">
+        <pre class="gutter" id="left-gutter"></pre>
+        <div class="diffview" id="left-view" tabindex="0"></div>
+        <textarea id="left-input" spellcheck="false" placeholder="Вставьте или наберите текст..."></textarea>
+      </div>
+    </section>
+
+    <section class="pane" id="pane-right">
+      <div class="pane-head">
+        <span class="pane-title">Изменённый</span>
+        <span class="file-label" id="right-path"></span>
+        <button class="mini" id="right-open" title="Открыть файл (Ctrl+O)">Файл</button>
+        <button class="mini" id="right-paste" title="Вставить из буфера (Ctrl+Shift+V)">Вставка</button>
+        <button class="mini" id="right-save" title="Сохранить (Ctrl+S)">Сохранить</button>
+        <button class="mini accept-col" id="right-accept-all" title="Принять левые изменения в этот текст (⇒)">⇒ все</button>
+      </div>
+      <div class="edit-wrap">
+        <pre class="gutter" id="right-gutter"></pre>
+        <div class="diffview" id="right-view" tabindex="0"></div>
+        <textarea id="right-input" spellcheck="false" placeholder="Вставьте или наберите другой текст..."></textarea>
+      </div>
+    </section>
+  </main>
+</div>
 
 <footer>
   <span id="status" aria-live="polite">Готово</span>

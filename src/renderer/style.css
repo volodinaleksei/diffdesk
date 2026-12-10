@@ -70,26 +70,66 @@ body {
   overflow: hidden;
 }
 
-header, footer {
+.topbar, footer {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 10px; background: var(--panel);
+  padding: 6px 12px; background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex: none;
   position: relative;
 }
-/* узкое окно (minWidth 900px): кнопки переносятся на вторую строку,
-   а не режутся — при фиксированной раскладке шапка ~1010px */
-header { flex-wrap: wrap; }
 footer { border-bottom: none; border-top: 1px solid var(--border); color: var(--muted); }
-/* навигация по отличиям — по центру строки, но не absolute (иначе при wrap
-   «падает» на вторую строку и создаёт визуальный хаос). Центрирование через
-   флекс-спейсеры по бокам — при узком окне nav переносится вместе с кнопками */
-.nav-group {
-  display: flex; align-items: center; gap: 8px;
-  padding: 0 6px;
-}
-.brand { font-weight: 600; letter-spacing: .5px; margin-right: 6px; color: var(--accent); }
+.brand { font-weight: 600; letter-spacing: .5px; color: var(--accent); }
 .spacer { flex: 1; }
+
+/* раскладка: тонкая шапка + левая панель управления + две панели текста
+   (панель управления раньше переносилась на две строки шапки — «беспорядок») */
+.app { flex: 1; display: flex; min-height: 0; }
+.sidebar {
+  width: 230px; flex: none;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  padding: 14px;
+  display: flex; flex-direction: column; gap: 16px;
+  overflow-y: auto;
+}
+.sb-group { display: flex; flex-direction: column; gap: 6px;
+  padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.sb-group.sb-last { border-bottom: none; padding-bottom: 2px; }
+.sb-title { font-size: 11px; text-transform: uppercase; letter-spacing: .6px;
+  color: var(--muted); user-select: none; }
+.sb-select, .sb-btn { width: 100%; }
+.sb-btn { padding: 5px 10px; font-size: 12px; }
+.sb-row { display: flex; align-items: center; gap: 6px; }
+.sb-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* switch-переключатели: текст слева, тумблер справа; чекбокс скрыт, но
+   остаётся фокусируемым (клик по label переключает, state читается через .checked) */
+.switch { display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; font-size: 12px; color: var(--fg); cursor: pointer; user-select: none; }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+.switch .track {
+  flex: none; width: 34px; height: 18px; border-radius: 10px;
+  background: var(--panel2); border: 1px solid var(--border);
+  position: relative; transition: background .15s ease, border-color .15s ease;
+}
+.switch .track::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 13px; height: 13px; border-radius: 50%; background: var(--muted);
+  transition: left .15s ease, background .15s ease;
+}
+.switch input:checked + .track { background: var(--accent); border-color: var(--accent); }
+.switch input:checked + .track::after { left: 18px; background: #fff; }
+.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* кнопки «принять во всё» — цветные пилюли, семантически те же, что в заголовках панелей:
+   левое (старый вариант) — красная, правое (новый) — зелёная */
+.sb-btn.accept-del { color: var(--del-fg); border-color: var(--del-fg); background: var(--del-bg); }
+.sb-btn.accept-ins { color: var(--ins-fg); border-color: var(--ins-fg); background: var(--ins-bg); }
+.sb-btn.accept-del:hover { background: var(--del-fg); border-color: var(--del-fg); color: var(--bg); }
+.sb-btn.accept-ins:hover { background: var(--ins-fg); border-color: var(--ins-fg); color: var(--bg); }
+/* навигация по отличиям в панели: крупный счётчик между стрелками */
+.nav-group { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.nav-group button { padding: 4px 12px; }
+#diff-counter { font-variant-numeric: tabular-nums; color: var(--fg);
+  font-size: 18px; font-weight: 600; text-align: center; min-width: 60px; }
 
 button, select {
   background: var(--panel2); color: var(--fg);
@@ -102,14 +142,12 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
 button:disabled { opacity: .4; cursor: default; }
 button.mini { padding: 2px 8px; font-size: 12px; }
 button.accept-col { color: var(--ins-fg); }
-.opt { color: var(--muted); font-size: 12px; user-select: none; white-space: nowrap; }
-#diff-counter { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 52px; text-align: center; }
 /* placeholder'ы: UA-цвет #757575 в тёмной теме даёт 3.2:1 (ниже WCAG AA),
    а --muted в светлой — 4.49:1 (чуть ниже); --placeholder: 5.1 / 5.3:1 */
 input::placeholder, textarea::placeholder { color: var(--placeholder); }
 /* поиск по тексту (Ctrl+F) */
 .search {
-  width: 170px; padding: 4px 8px;
+  width: 100%; padding: 5px 8px;
   font: 12px var(--mono);
   background: var(--panel2); color: var(--fg);
   border: 1px solid var(--border); border-radius: 5px;
@@ -125,7 +163,7 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
    кнопки рядом с полем поиска, в стиле .search/.opt; .on — активное
    состояние (акцентный фон), :focus-visible — для клавиатурной навигации */
 .search-opt {
-  padding: 4px 7px; font: 12px var(--mono); color: var(--muted); line-height: 1;
+  padding: 4px 7px; font: 12px var(--mono); color: var(--placeholder); line-height: 1;
 }
 .search-opt:hover { border-color: var(--accent); }
 .search-opt.on { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -145,13 +183,16 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
 /* несохранённые правки: точка у метки файла */
 .file-label.dirty::after { content: " ●"; color: var(--accent); font-size: 10px; }
 
-main { flex: 1; display: flex; min-height: 0; }
+main { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
 .pane:last-child { border-right: none; }
 .pane-head {
   display: flex; align-items: center; gap: 6px;
   padding: 5px 8px; background: var(--panel2);
   border-bottom: 1px solid var(--border); flex: none;
+  /* сайдбар отнимает ~230px: в узком окне кнопки заголовка переносятся,
+     а не режутся (как раньше шапка) */
+  flex-wrap: wrap;
 }
 .pane-title { font-weight: 600; font-size: 12px; text-transform: uppercase; color: var(--muted); }
 .file-label {
