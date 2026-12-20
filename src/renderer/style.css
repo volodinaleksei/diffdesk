@@ -13,6 +13,13 @@
   --accent: #4d8dfd;
   --mv-bg: #1d3a55;
   --mv-fg: #7db8e8;
+  /* Двухслойная diff-подсветка (эталон — diffchecker): приглушённый фон всей
+     изменённой строки (--*-line-bg; классы line-del/line-ins/line-mv навешивает
+     renderer.js) + более насыщенный чип изменённых слов (--*-bg) поверх него.
+     Тёмная тема: слои приглушены к --bg, текст — светлый пастельный --*-fg */
+  --del-line-bg: #37211f;
+  --ins-line-bg: #1b3624;
+  --mv-line-bg: #1a2d42;
   --ph-a: #2a2c33;
   --ph-b: #232429;
   --badge-bg: #14212e;
@@ -40,22 +47,29 @@
   --border: #d3d6dd;
   --fg: #2b2d33;
   --muted: #6b7078;
-  --ins-bg: #d4efdb;
-  --ins-fg: #1c6b33;
-  --del-bg: #fbe1df;
-  --del-fg: #a93832;
+  /* Пастельная палитра — цвета сняты пипеткой с diffchecker (светлая тема):
+     фон строки --*-line-bg, чип слова --*-bg, тёмный текст --*-fg */
+  --ins-bg: #a2e5d7;
+  --ins-fg: #0d3d38;
+  --del-bg: #febeb0;
+  --del-fg: #5c271f;
   --mod-line: #f0d9a0;
   --accent: #2f6fd6;
-  --mv-bg: #dbeafe;
-  --mv-fg: #2563a8;
+  --mv-bg: #c3d9f2;
+  --mv-fg: #1d4e8a;
+  --del-line-bg: #feebe7;
+  --ins-line-bg: #e0f8f3;
+  --mv-line-bg: #e8f1fc;
   --ph-a: #e9ebef;
   --ph-b: #f3f4f7;
   --badge-bg: #eaf3fc;
   --badge-border: #a9c8e8;
-  --em-del-bg: rgba(251, 214, 211, .8);
-  --em-ins-bg: rgba(200, 235, 212, .8);
-  --em-mod-bg: rgba(240, 217, 160, .65);
-  --em-mv-bg: rgba(205, 226, 248, .8);
+  /* edit-метки — цвета чипов diff-режима с альфой (гармонируют с палитрой и
+     различимы на фоне textarea); тот же паттерн, что в тёмной теме */
+  --em-del-bg: rgba(254, 190, 176, .8);
+  --em-ins-bg: rgba(162, 229, 215, .8);
+  --em-mod-bg: rgba(240, 217, 160, .8);
+  --em-mv-bg: rgba(195, 217, 242, .8);
   /* placeholder #5f6570 — 5.38:1 на --panel2 */
   --placeholder: #5f6570;
   --gutter-fg: #858a93;
@@ -300,6 +314,11 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
 }
 
 .diffview .line { display: block; min-height: 1.5em; position: relative; }
+/* Тон строки в diff-режиме (классы навешивает renderWith): фон всей изменённой
+   строки под чипами. В edit-режиме у строк свои em-* классы — не протекает */
+.diffview .line-del { background: var(--del-line-bg); color: var(--del-fg); }
+.diffview .line-ins { background: var(--ins-line-bg); color: var(--ins-fg); }
+.diffview .line-mv  { background: var(--mv-line-bg); color: var(--mv-fg); }
 .diffview .ins  { background: var(--ins-bg); color: var(--ins-fg); border-radius: 2px; }
 .diffview .del  { background: var(--del-bg); color: var(--del-fg); border-radius: 2px; }
 .diffview .mv   { background: var(--mv-bg); color: var(--mv-fg); border-radius: 2px; }

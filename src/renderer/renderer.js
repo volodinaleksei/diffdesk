@@ -65,13 +65,20 @@ function renderWith(rows) {
     const bAttr = row.blockId !== null ? ` data-block="${row.blockId}"` : '';
     const block = row.blockId !== null ? state.blocks[row.blockId] : null;
     const badge = block ? moveBadgeHtml(block) : '';
+    // Двухслойная подсветка: тон строки — фон всей изменённой строки
+    // (line-del/line-ins/line-mv, стили в style.css); чипы .del/.ins/.mv
+    // внутри — более насыщенный слой. Перемещённые блоки (movedTo/movedFrom)
+    // — mv на обеих сторонах, как relabel движка
+    const moved = !!(block && (block.movedTo || block.movedFrom));
+    const toneL = block ? (moved ? ' line-mv' : ' line-del') : '';
+    const toneR = block ? (moved ? ' line-mv' : ' line-ins') : '';
     // левая панель
     if (row.l) {
       let h = row.l.html;
       if (idxFirstRowOfBlock(rows, idx)) h += applyButtonsHtml(row.blockId);
       // «moved from» — на своей строке
       if (idxFirstRowOfBlock(rows, idx) && block && block.movedFrom) h += badge;
-      lHtml.push(`<span class="line${curCls}"${bAttr}>${h}</span>`);
+      lHtml.push(`<span class="line${toneL}${curCls}"${bAttr}>${h}</span>`);
     } else {
       // слева заглушка у блока-вставки, пришедшей из перемещения — badge «moved from»
       const isInsMove = block && block.movedFrom && idxFirstRowOfBlock(rows, idx);
@@ -83,7 +90,7 @@ function renderWith(rows) {
       let h = row.r.html;
       if (idxFirstRowOfBlock(rows, idx)) h += applyButtonsHtml(row.blockId);
       if (idxFirstRowOfBlock(rows, idx) && block && block.movedFrom) h += badge;
-      rHtml.push(`<span class="line${curCls}"${bAttr}>${h}</span>`);
+      rHtml.push(`<span class="line${toneR}${curCls}"${bAttr}>${h}</span>`);
     } else {
       // заглушка справа: подпись «Text moved ... to line N» — как у diffchecker,
       // поверх пустой строки удалённого блока (у del-блока справа пустота)
@@ -986,7 +993,7 @@ window.api.onRestoreFilesError((msg) => { statusMsg('Ошибка: ' + msg); });
 // фиксирует ТЕКУЩУЮ тему (document.documentElement.dataset.theme).
 const EXPORT_VARS = {
   dark:  { bg: '#1e1f24', fg: '#d8dae0', muted: '#8b8f9a', border: '#3a3d47', insBg: '#1d4a2b', insFg: '#7ee2a0', delBg: '#552323', delFg: '#f0908c', mvBg: '#1d3a55', mvFg: '#7db8e8', phA: '#2a2c33', phB: '#232429', gutterFg: '#858a93' },
-  light: { bg: '#f2f3f6', fg: '#2b2d33', muted: '#6b7078', border: '#d3d6dd', insBg: '#d4efdb', insFg: '#1c6b33', delBg: '#fbe1df', delFg: '#a93832', mvBg: '#dbeafe', mvFg: '#2563a8', phA: '#e9ebef', phB: '#f3f4f7', gutterFg: '#858a93' },
+  light: { bg: '#f2f3f6', fg: '#2b2d33', muted: '#6b7078', border: '#d3d6dd', insBg: '#a2e5d7', insFg: '#0d3d38', delBg: '#febeb0', delFg: '#5c271f', mvBg: '#c3d9f2', mvFg: '#1d4e8a', phA: '#e9ebef', phB: '#f3f4f7', gutterFg: '#858a93' },
 };
 
 // buildDiffHtml() — standalone-HTML текущего diff: ОБЕ панели с подсветкой.
