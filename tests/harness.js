@@ -1211,6 +1211,94 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_MINIMAP) {
+      // Миникарта изменений: узкая полоса у правого края области сравнения с
+      // ДВУМЯ колонками тиков (левая = оригинал, правая = изменённый).
+      // Демо-текст с заведомо известными отличиями: 9 строк против 9 —
+      // 5 блоков (два из них перемещённые), отсюда 3 тика слева + 3 справа.
+      // Проверяем: (а) число/классы тиков соответствуют state.blocks;
+      // (б) клик по тику даёт ту же навигацию, что ▲▼ (state.cur, .current,
+      // счётчик), и сами ▲▼ не сломаны; (в) после «Очистить» полоса скрыта.
+      const mmDir = path.join(app.getPath('temp'), 'diffdesk-minimap');
+      await fs.mkdir(mmDir, { recursive: true });
+      const mmA = path.join(mmDir, 'a.txt');
+      const mmB = path.join(mmDir, 'b.txt');
+      const mmTextA = 'alpha anchor\nbeta two\ngamma anchor\nmoved chunk line A\nmoved chunk line B\ndelta anchor\nepsilon anchor\nobsolete tail line\nzeta anchor\n';
+      const mmTextB = 'alpha anchor\nbeta three\ngamma anchor\ndelta anchor\nmoved chunk line A2\nmoved chunk line B2\nepsilon anchor\nzeta anchor\nfresh new line\n';
+      await fs.writeFile(mmA, mmTextA);
+      await fs.writeFile(mmB, mmTextB);
+      await win.webContents.executeJavaScript(`
+        (async () => {
+          await loadTextInto('left', ${JSON.stringify(mmTextA)}, ${JSON.stringify(mmA)});
+          await loadTextInto('right', ${JSON.stringify(mmTextB)}, ${JSON.stringify(mmB)});
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));   // дебаунс + пересчёт
+      // (а) тики: количество, колонки и классы — по state.blocks
+      const mmSnap = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify((() => {'
+        + ' const ticks = [...document.querySelectorAll("#minimap .mm-tick")];'
+        + ' const ids = ticks.map((t) => Number(t.dataset.block));'
+        + ' return {'
+        + '   blocks: state.blocks.length, ticks: ticks.length,'
+        + '   left: document.querySelectorAll("#mm-left .mm-tick").length,'
+        + '   right: document.querySelectorAll("#mm-right .mm-tick").length,'
+        + '   mv: ticks.filter((t) => t.classList.contains("mm-tick-mv")).length,'
+        + '   del: ticks.filter((t) => t.classList.contains("mm-tick-del")).length,'
+        + '   ins: ticks.filter((t) => t.classList.contains("mm-tick-ins")).length,'
+        + '   validIds: ids.every((id) => state.blocks.some((b) => b.id === id)),'
+        + '   visible: !document.getElementById("minimap").hidden'
+        + ' };'
+        + '})())'));
+      // ожидание: 5 блоков, 6 тиков (3+3), mv=2 (перемещённые блоки),
+      // del=2 (смешанный блок 0 + чистое удаление 3), ins=2 (блок 0 + вставка 4)
+      const okTicks = mmSnap.blocks === 5 && mmSnap.ticks === 6
+        && mmSnap.left === 3 && mmSnap.right === 3
+        && mmSnap.mv === 2 && mmSnap.del === 2 && mmSnap.ins === 2
+        && mmSnap.validIds && mmSnap.visible;
+      // (б) клик по тику блока id=3 (левая колонка) → state.cur=3, счётчик 4/5
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const t = document.querySelector('#mm-left .mm-tick[data-block="3"]');
+          if (t) t.click();
+          return !!t;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 400));
+      const afterClick = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({'
+        + ' cur: state.cur,'
+        + ' counter: document.getElementById("diff-counter").textContent,'
+        + ' current: !!document.querySelector(".diffview .current[data-block=\\"3\\"]")'
+        + ' })'));
+      const okClick = afterClick.cur === 3 && afterClick.counter === '4/5' && afterClick.current;
+      // ▲▼ по-прежнему работают: «следующее» → блок 4, счётчик 5/5
+      await win.webContents.executeJavaScript(`document.getElementById('btn-next').click(); true;`);
+      await new Promise((r) => setTimeout(r, 400));
+      const afterNext = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({ cur: state.cur, counter: document.getElementById("diff-counter").textContent })'));
+      const okNav = afterNext.cur === 4 && afterNext.counter === '5/5';
+      const imgMm = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-minimap-shot.png'), imgMm.toPNG());
+      // (в) «Очистить» → полоса скрыта, тиков нет, счётчик 0/0
+      await win.webContents.executeJavaScript(`document.getElementById('btn-clear').click(); true;`);
+      await new Promise((r) => setTimeout(r, 1200));
+      const afterClear = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({'
+        + ' hidden: document.getElementById("minimap").hidden,'
+        + ' ticks: document.querySelectorAll("#minimap .mm-tick").length,'
+        + ' counter: document.getElementById("diff-counter").textContent'
+        + ' })'));
+      const okClear = afterClear.hidden === true && afterClear.ticks === 0 && afterClear.counter === '0/0';
+      const ok = okTicks && okClick && okNav && okClear;
+      console.log('MINIMAP PASS:', ok, ok ? '' : '(ticks=' + JSON.stringify(mmSnap)
+        + ' click=' + JSON.stringify(afterClick) + ' nav=' + JSON.stringify(afterNext)
+        + ' clear=' + JSON.stringify(afterClear) + ')');
+      console.log('MINIMAP_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

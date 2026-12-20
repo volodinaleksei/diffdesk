@@ -109,12 +109,47 @@ function renderWith(rows) {
   updateGutterLayout(rows);
 
   updateCounter();
+  renderMinimap();
   syncHeights();
   markSearchLines();
   // восстановить позицию ПОСЛЕ перетирания (браузер клампит к новой длине контента)
   if (keepL) syncScroll(keepL);
   else if (keepR) syncScroll(keepR);
   else syncScroll(L.view.scrollTop || Rt.view.scrollTop);
+}
+
+// ---------- миникарта изменений ----------
+// Узкая полоса у правого края области сравнения (как у diffchecker): ДВЕ
+// колонки тиков — левая = оригинал, правая = изменённый. На каждый блок
+// state.blocks — тик позицией по доле строк документа (top = from/maxLines,
+// где maxLines = max(строк слева, справа)), высотой ∝ числу строк блока
+// (минимум 2px). Цвет — семантический из палитры: moved (movedTo/movedFrom) —
+// mv на обеих колонках, чистое удаление — del в левой, чистое добавление —
+// ins в правой, смешанный блок — дуплекс del+ins. Тики строятся через
+// createElement + CSSOM (CSP style-src 'self' не пропускает style-атрибуты
+// в разметке); клик по тику — переход к блоку через gotoBlock.
+function renderMinimap() {
+  const mm = $('minimap');
+  const colL = $('mm-left'), colR = $('mm-right');
+  colL.innerHTML = '';
+  colR.innerHTML = '';
+  const blocks = state.blocks;
+  if (!blocks.length) { mm.hidden = true; return; }
+  mm.hidden = false;
+  const maxLines = Math.max(state.left.lines.length, state.right.lines.length, 1);
+  const tick = (col, from, count, cls, blockId) => {
+    const el = document.createElement('div');
+    el.className = `mm-tick ${cls}`;
+    el.dataset.block = String(blockId);
+    el.style.top = `${(from / maxLines) * 100}%`;
+    el.style.height = `max(2px, ${(count / maxLines) * 100}%)`;
+    col.appendChild(el);
+  };
+  blocks.forEach((b) => {
+    const moved = !!(b.movedTo || b.movedFrom);
+    if (b.lCount > 0) tick(colL, b.lFrom, b.lCount, moved ? 'mm-tick-mv' : 'mm-tick-del', b.id);
+    if (b.rCount > 0) tick(colR, b.rFrom, b.rCount, moved ? 'mm-tick-mv' : 'mm-tick-ins', b.id);
+  });
 }
 
 // Номера строк в gutter должны совпадать с РЕАЛЬНОЙ раскладкой diff-слоя:
@@ -431,6 +466,7 @@ async function doRefresh(force) {
         state.blocks = quick.blocks;
         updateCounter();
         renderEditMarks();   // фоновые отметки в edit-режиме — по свежему списку блоков
+        renderMinimap();     // миникарта следует за счётчиком отличий и в режиме правки
       } finally { state._counting = false; }
     }
     return;
@@ -719,15 +755,23 @@ function swapText() {
 }
 
 // ---------- навигация по отличиям ----------
-async function gotoDiff(delta) {
-  // если сейчас режим редактирования — сначала показать diff
+// если сейчас режим редактирования — сначала показать diff (общее для ▲▼ и клика по тику миникарты)
+async function ensureDiffMode() {
   if (!$('left-view').closest('.edit-wrap').classList.contains('diffmode')) {
     const el = document.activeElement;
     if (el && (el === L.input || el === Rt.input)) el.blur();
     await doRefresh(true);
   }
+}
+async function gotoDiff(delta) {
+  await ensureDiffMode();
   if (!state.blocks.length) return;
-  state.cur = (state.cur + delta + state.blocks.length) % state.blocks.length;
+  gotoBlock((state.cur + delta + state.blocks.length) % state.blocks.length);
+}
+// переход к блоку №i: подсветка + прокрутка + счётчик (ядро навигации —
+// им пользуются и кнопки ▲▼ через gotoDiff, и клики по тикам миникарты)
+function gotoBlock(i) {
+  state.cur = i;
   const blk = state.blocks[state.cur];
   highlightCurrent(blk.id);
   scrollToBlock(blk);
@@ -1117,6 +1161,18 @@ function setAutoLineMode(on) {
 // ---------- кнопки шапки ----------
 $('btn-next').addEventListener('click', () => gotoDiff(+1));
 $('btn-prev').addEventListener('click', () => gotoDiff(-1));
+// клик по тику миникарты — переход к соответствующему блоку: та же навигация,
+// что у ▲▼ (ensureDiffMode + gotoBlock); id блока ищем ПОСЛЕ выхода из режима
+// правки, т.к. doRefresh мог пересчитать блоки
+$('minimap').addEventListener('click', (e) => {
+  const tick = e.target.closest('.mm-tick');
+  if (!tick) return;
+  const id = Number(tick.dataset.block);
+  void ensureDiffMode().then(() => {
+    const i = state.blocks.findIndex((b) => b.id === id);
+    if (i >= 0) gotoBlock(i);
+  });
+});
 // шапка: «⇒ всё» = принять ЛЕВОЕ во всё (to-right), «⇐ всё» = принять ПРАВОЕ во всё (to-left)
 // (id кнопок исторически названы по ЗАТИРАЕМОЙ панели — семантику задаёт сюда передаваемое направление)
 $('btn-accept-all-left').addEventListener('click', () => acceptAll('to-right'));

@@ -213,6 +213,28 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
 main { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
 .pane:last-child { border-right: none; }
+/* миникарта изменений: узкая полоса у правого края области сравнения (как у
+   diffchecker). ДВЕ колонки тиков — левая соответствует оригиналу, правая
+   изменённому; цвета тиков — из палитры (--*-fg), поэтому смена темы
+   перекрашивает их автоматически, без перерисовки */
+#minimap {
+  flex: none; width: 12px;
+  display: flex; gap: 1px;
+  background: var(--panel2);
+  cursor: default;
+}
+#minimap[hidden] { display: none; }
+.mm-col { flex: 1; position: relative; }
+.mm-tick {
+  position: absolute; left: 0; right: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+/* мягкая акцентная обводка при наведении — видно, что метка кликабельна */
+.mm-tick:hover { box-shadow: 0 0 0 1px var(--accent); }
+.mm-tick-del { background: var(--del-fg); }
+.mm-tick-ins { background: var(--ins-fg); }
+.mm-tick-mv  { background: var(--mv-fg); }
 .pane-head {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 10px; background: var(--panel2);
