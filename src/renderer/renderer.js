@@ -10,6 +10,13 @@ const L = { input: $('left-input'),  view: $('left-view'),  gutter: $('left-gutt
 const Rt = { input: $('right-input'), view: $('right-view'), gutter: $('right-gutter'), path: $('right-path') };
 const sideEls = { left: L, right: Rt };
 
+// Заголовок панели обрезает длинный путь эллипсисом (.file-label): полный
+// путь дублируется в title — тултип при наведении показывает его целиком
+function setPathLabel(el, text) {
+  el.textContent = text;
+  el.title = text;
+}
+
 const state = {
   left:  { lines: [], savedLines: [], dirty: false },
   right: { lines: [], savedLines: [], dirty: false },
@@ -624,8 +631,8 @@ function histRestore(s) {
   state.files.right = s.right.file ? { ...s.right.file } : null;
   L.input.value = state.left.lines.join('\n');
   Rt.input.value = state.right.lines.join('\n');
-  L.path.textContent = (state.files.left && state.files.left.path) || '';
-  Rt.path.textContent = (state.files.right && state.files.right.path) || '';
+  setPathLabel(L.path, (state.files.left && state.files.left.path) || '');
+  setPathLabel(Rt.path, (state.files.right && state.files.right.path) || '');
   state.cur = -1;
   refreshDiffView(true);
   updateDirtyIndicators();
@@ -695,8 +702,8 @@ function swapText() {
     L.input.value = state.left.lines.join('\n');
     Rt.input.value = state.right.lines.join('\n');
     // state.files[side] — объект {path, dirty}: брать .path, иначе [object Object]
-    L.path.textContent = (state.files.left && state.files.left.path) || '';
-    Rt.path.textContent = (state.files.right && state.files.right.path) || '';
+    setPathLabel(L.path, (state.files.left && state.files.left.path) || '');
+    setPathLabel(Rt.path, (state.files.right && state.files.right.path) || '');
   });
   saveSession();   // персистентность: пути панелей поменялись местами
   state.cur = -1;
@@ -931,7 +938,7 @@ async function loadTextInto(side, text, filePath) {
       setLines(side, normalizeNewlines(text).split('\n'));
       // контент пришёл с диска/буфера целиком — панель чистая
       state[side].savedLines = state[side].lines.slice();
-      sideEls[side].path.textContent = filePath || '';
+      setPathLabel(sideEls[side].path, filePath || '');
     });
     saveSession();   // персистентность: путь панели изменился
     await doRefresh();
@@ -1045,7 +1052,7 @@ async function saveFile(side, saveAs) {
     state.files[side] = { path: target, dirty: false, eol: (f && f.eol) || 'lf', bom: !!(f && f.bom) };
     // записанное = эталонное: панель чистая
     state[side].savedLines = state[side].lines.slice();
-    sideEls[side].path.textContent = target;
+    setPathLabel(sideEls[side].path, target);
     saveSession();   // персистентность: путь панели изменился
     updateDirtyIndicators();
     statusMsg(`Сохранён ${target}`);
@@ -1117,7 +1124,8 @@ $('btn-clear').addEventListener('click', () => {
     // панели пусты и файлов нет — «чистое» состояние
     state.left.savedLines = state.left.lines.slice();
     state.right.savedLines = state.right.lines.slice();
-    L.path.textContent = Rt.path.textContent = '';
+    setPathLabel(L.path, '');
+    setPathLabel(Rt.path, '');
   });
   saveSession();   // персистентность: пути очищены
   state.cur = -1;
@@ -1532,7 +1540,7 @@ window.api.onMenuAction(async (action, side) => {
       setLines(side, ['']);
       state.files[side] = null;
       state[side].savedLines = state[side].lines.slice();
-      sideEls[side].path.textContent = '';
+      setPathLabel(sideEls[side].path, '');
       saveSession();   // персистентность: путь панели очищен
       state.cur = -1;
       refreshDiffView();
