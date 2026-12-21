@@ -33,6 +33,7 @@ const state = {
   ignoreSpace: false,
   ignoreTrailingWhitespace: false,
   wordWrap: true,    // true = перенос длинных строк; false = ползунок (чекбокс «перенос»)
+  hideUnchanged: false, // true — сворачивать прогоны ≥ COLLAPSE_THRESHOLD одинаковых строк в маркер (collapseRows)
   layout: 'split',   // 'split' — две панели; 'unified' — единый поток (renderUnified)
 };
 
@@ -49,11 +50,70 @@ function computeView() {
   return res.rows;
 }
 
+// ---------- сворачивание одинаковых участков (renderer-уровень; engine.js не трогаем) ----------
+// Прогон = последовательность eq-строк (blockId===null) в rows. Прогоны длиной ≥
+// COLLAPSE_THRESHOLD сворачиваются в ОДНУ строку-маркер { collapse: { count, key } };
+// ключ секции = номер левой строки (l.n, 1-based) первой eq-строки прогона.
+// Строки блоков и короткие прогоны не сворачиваются; state.blocks/счётчик отличий/
+// миникарта от свёртки не зависят (тики строятся по blocks, scrollToBlock ищет
+// [data-block] — они всегда отрисованы). Инвариант join БЕЗ '\n' сохранён во всех
+// потоках: маркер — обычный span в тех же массивах lHtml/rHtml/html.
+// При непустом поисковом запросе (searchQ) свёртка ИГНОРИРУЕТСЯ: попадание поиска
+// не должно теряться в свёрнутом прогоне (полный рендер; см. refreshSearchView).
+// searchQ объявлен ниже через let: collapseRows вызывается только из событий и из
+// async doRefresh — после полного выполнения скрипта, TDZ исключён.
+// expandedSections — ключи прогонов, развёрнутых кликом по маркеру; сбрасываются
+// при смене содержимого (doRefresh) и при выключении тумблера.
+const COLLAPSE_THRESHOLD = 4;   // минимум одинаковых строк в прогоне для свёртки (≥2)
+const expandedSections = new Set();
+let lastRawRows = null;         // rows последней computeView (без свёртки) — перерендер после разворота
+
+function collapseRows(rows) {
+  if (!state.hideUnchanged || searchQ) return rows;
+  const out = [];
+  let i = 0;
+  while (i < rows.length) {
+    if (rows[i].blockId !== null) { out.push(rows[i]); i++; continue; }
+    let j = i;
+    while (j < rows.length && rows[j].blockId === null) j++;
+    const len = j - i;
+    const key = rows[i].l ? rows[i].l.n : rows[i].r.n;
+    if (len >= COLLAPSE_THRESHOLD && !expandedSections.has(key)) {
+      out.push({ collapse: { count: len, key }, blockId: null, l: null, r: null });
+    } else {
+      for (let k = i; k < j; k++) out.push(rows[k]);
+    }
+    i = j;
+  }
+  return out;
+}
+
+function collapseMarkerHtml(c) {
+  const word = pluralRu(c.count, 'одинаковая строка', 'одинаковые строки', 'одинаковых строк');
+  return `<span class="line collapse-marker" data-collapse="${c.key}" title="Клик — развернуть прогон (${c.count} ${word})">⋯ ${c.count} ${word} ⋯</span>`;
+}
+
+// Разворот свёрнутого прогона: состояние expanded + перерендер из кэшированных
+// rows (без пересчёта диффа): прогон разворачивается, маркер исчезает
+function expandCollapse(key) {
+  expandedSections.add(key);
+  if (!lastRawRows) return;
+  const view = collapseRows(lastRawRows);
+  if (state.layout === 'unified') renderUnified(view);
+  else renderWith(view);
+}
+
 // ---------- рендер ----------
+// Общий путь отрисовки diff-слоя: кэш сырых rows (для expandCollapse), свёртка
+// прогонов и диспатч по раскладке (split и unified потребляют один массив rows)
+function paintRows(rows) {
+  lastRawRows = rows;
+  const view = collapseRows(rows);
+  if (state.layout === 'unified') { renderUnified(view); return; }
+  renderWith(view);
+}
 function render() {
-  const rows = computeView();
-  if (state.layout === 'unified') { renderUnified(rows); return; }
-  renderWith(rows);
+  paintRows(computeView());
 }
 
 function renderWith(rows) {
@@ -66,6 +126,14 @@ function renderWith(rows) {
   const curBlockId = (state.cur >= 0 && state.blocks[state.cur]) ? state.blocks[state.cur].id : null;
 
   rows.forEach((row, idx) => {
+    if (row.collapse) {
+      // ОДИНАКОВЫЙ маркер в обеих колонках: строки выровнены по индексу, клик
+      // в любой из них разворачивает один и тот же прогон (общий key)
+      const m = collapseMarkerHtml(row.collapse);
+      lHtml.push(m);
+      rHtml.push(m);
+      return;
+    }
     const curCls = row.blockId !== null && row.blockId === curBlockId ? ' current' : '';
     const bAttr = row.blockId !== null ? ` data-block="${row.blockId}"` : '';
     const block = row.blockId !== null ? state.blocks[row.blockId] : null;
@@ -140,6 +208,7 @@ function renderUnified(rows) {
   const curBlockId = (state.cur >= 0 && state.blocks[state.cur]) ? state.blocks[state.cur].id : null;
   const html = [];
   rows.forEach((row, idx) => {
+    if (row.collapse) { html.push(collapseMarkerHtml(row.collapse)); return; }
     const curCls = row.blockId !== null && row.blockId === curBlockId ? ' current' : '';
     const bAttr = row.blockId !== null ? ` data-block="${row.blockId}"` : '';
     const block = row.blockId !== null ? state.blocks[row.blockId] : null;
@@ -549,6 +618,9 @@ function refreshDiffView(immediate) {
   refreshTimer = setTimeout(run, 250);
 }
 async function doRefresh(force) {
+  // содержимое изменилось (ввод/загрузка/применение/опции): сбрасываем вручную
+  // развёрнутые секции — ключи привязаны к номерам строк старого диффа
+  expandedSections.clear();
   const hasText = state.left.lines.length || state.right.lines.length;
   if (!hasText || (anyEditing() && !force)) {
     setMode('left', 'edit'); setMode('right', 'edit');
@@ -607,9 +679,9 @@ async function doRefresh(force) {
 }
 function applyRows(rows) {
   // единый поток — всегда diff-слой (textarea в unified нет, правка только в split)
-  if (state.layout === 'unified') { renderUnified(rows); return; }
+  if (state.layout === 'unified') { paintRows(rows); return; }
   setMode('left', 'diff'); setMode('right', 'diff');
-  renderWith(rows);
+  paintRows(rows);
 }
 
 function renderPlain() {
@@ -1033,6 +1105,13 @@ window.addEventListener('resize', () => {
 
 // ---------- клики по кнопкам применения в diffview ----------
 function onViewClick(e, side) {
+  // маркер свёрнутого прогона: клик — развернуть прогон (перерендер из кэша rows)
+  const marker = e.target.closest('.collapse-marker');
+  if (marker) {
+    e.preventDefault();
+    expandCollapse(Number(marker.dataset.collapse));
+    return;
+  }
   const badge = e.target.closest('.move-badge');
   if (badge) {
     e.preventDefault();
@@ -1342,6 +1421,23 @@ wrapOpt.addEventListener('change', () => {
   try { localStorage.setItem('diffdesk.wordwrap', state.wordWrap ? 'on' : 'off'); } catch { /* без сохранения */ }
   updateWordWrap();
 });
+// «Скрывать одинаковые участки»: сворачивать прогоны ≥ COLLAPSE_THRESHOLD
+// одинаковых строк в полосу-маркер (collapseRows — renderer-уровень, engine.js
+// не трогаем). Выбор запоминается в localStorage (diffdesk.hideUnchanged),
+// по умолчанию ВЫКЛ. Переключение — мгновенный перерендер; при выключении
+// вручную развёрнутые секции сбрасываются.
+const HIDEUNCHANGED_KEY = 'diffdesk.hideUnchanged';
+const hideUnchangedOpt = $('opt-hide-unchanged');
+try {
+  if (localStorage.getItem(HIDEUNCHANGED_KEY) === 'on') state.hideUnchanged = true;
+} catch { /* приватный режим */ }
+hideUnchangedOpt.checked = state.hideUnchanged;
+hideUnchangedOpt.addEventListener('change', () => {
+  state.hideUnchanged = hideUnchangedOpt.checked;
+  try { localStorage.setItem(HIDEUNCHANGED_KEY, state.hideUnchanged ? 'on' : 'off'); } catch { /* без сохранения */ }
+  if (!state.hideUnchanged) expandedSections.clear();
+  refreshDiffView(true);
+});
 
 // ---------- раскладка: раздельная (split) / единая (unified) ----------
 // Сегмент-контрол «Раздельный | Единый» в секции «Сравнение». Выбор
@@ -1585,7 +1681,7 @@ function clearSearch() {
   searchMatches = [];
   searchCur = -1;
   updateSearchCount();
-  markSearchLines();
+  refreshSearchView();
 }
 searchInput.addEventListener('input', () => {
   clearTimeout(searchTimer);
@@ -1596,7 +1692,7 @@ searchInput.addEventListener('input', () => {
     searchInvalid = r.invalid;
     searchCur = -1;
     updateSearchCount();
-    markSearchLines();
+    refreshSearchView();
   }, 200);
 });
 searchInput.addEventListener('keydown', (e) => {
@@ -1614,6 +1710,14 @@ function rerunSearch() {
   searchInvalid = r.invalid;
   searchCur = -1;
   updateSearchCount();
+  refreshSearchView();
+}
+// Поиск + свёртка: при непустом запросе collapseRows свёртку пропускает (попадание
+// не должно теряться в свёрнутом прогоне — полный рендер). Но в DOM могут остаться
+// маркеры от предыдущего рендера — перерисовываем diff-слой, чтобы markSearchLines
+// считал реальные строки. При выключенной свёртке — прежнее поведение.
+function refreshSearchView() {
+  if (state.hideUnchanged) { refreshDiffView(true); return; }
   markSearchLines();
 }
 searchCaseBtn.addEventListener('click', () => {

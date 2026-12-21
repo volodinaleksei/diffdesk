@@ -1402,6 +1402,130 @@ function attach(win) {
       app.quit();
       return;
     }
+    if (process.env.DIFFDESK_HIDEUNCHANGED) {
+      // Свёртка одинаковых участков: тумблер «скрывать одинаковые участки» в секции
+      // «Отображение» (renderer.js collapseRows — engine.js не тронут). Демо с числами,
+      // снятыми с живого движка: 10 строк отличий (блок 0: del+ins 10/10), 30 одинаковых
+      // строк (eq-прогон — сворачивается в маркер «⋯ 30 одинаковых строк ⋯», ключ =
+      // номер левой строки 11), 1 строка отличий (блок 1), 3 одинаковых строки (eq-прогон
+      // < порога COLLAPSE_THRESHOLD=4 — НЕ сворачивается), 5/7 строк отличий (блок 2).
+      // Split: 51 строка на сторону -> со свёрткой 22 (10 + маркер + 1 + 3 + 5 + 2 заглушки);
+      // единый поток: 67 -> 38 (20 + маркер + 2 + 3 + 12). Счётчик: 3 блока.
+      const huDir = path.join(app.getPath('temp'), 'diffdesk-hideunchanged');
+      await fs.mkdir(huDir, { recursive: true });
+      const huA = path.join(huDir, 'a.txt');
+      const huB = path.join(huDir, 'b.txt');
+      const huLA = [], huLB = [];
+      for (let i = 1; i <= 10; i++) { huLA.push('начало лево ' + i); huLB.push('начало право ' + i); }
+      for (let i = 1; i <= 30; i++) { const s = 'общая строка ' + i; huLA.push(s); huLB.push(s); }
+      huLA.push('уникальная левая одна'); huLB.push('уникальная правая одна');
+      for (let i = 1; i <= 3; i++) { const s = 'якорь середины ' + i; huLA.push(s); huLB.push(s); }
+      for (let i = 1; i <= 5; i++) huLA.push('хвост лево ' + i);
+      for (let i = 1; i <= 7; i++) huLB.push('хвост право ' + i);
+      const huTextA = huLA.join('\n');
+      const huTextB = huLB.join('\n');
+      await fs.writeFile(huA, huTextA);
+      await fs.writeFile(huB, huTextB);
+      const huSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const huSnap = () => win.webContents.executeJavaScript(
+        'JSON.stringify((() => {'
+        + ' const mk = (v) => document.querySelector(v + " .collapse-marker");'
+        + ' const lines = (v) => [...document.querySelectorAll(v + " .line")];'
+        + ' const eq = (v) => lines(v).filter((l) => !l.hasAttribute("data-block") && !l.classList.contains("collapse-marker")).length;'
+        + ' const mL = mk("#left-view"), mR = mk("#right-view"), mU = mk("#unified-view");'
+        + ' return {'
+        + '   leftLines: lines("#left-view").length, rightLines: lines("#right-view").length,'
+        + '   eqLeft: eq("#left-view"), eqRight: eq("#right-view"),'
+        + '   markersL: mL ? 1 : 0, markersR: mR ? 1 : 0,'
+        + '   markerText: mL ? mL.textContent : "", markerKey: mL ? mL.getAttribute("data-collapse") : "",'
+        + '   keyMatch: !!(mL && mR && mL.getAttribute("data-collapse") === mR.getAttribute("data-collapse")),'
+        + '   counter: document.getElementById("diff-counter").textContent.trim(),'
+        + '   unifiedLines: lines("#unified-view").length,'
+        + '   unifiedMarkers: mU ? 1 : 0,'
+        + '   unifiedMarkerText: mU ? mU.textContent : "",'
+        + '   currentCount: document.querySelectorAll(".diffview .current").length'
+        + ' };'
+        + '})())');
+      await win.webContents.executeJavaScript(`
+        (async () => {
+          await loadTextInto('left', ${JSON.stringify(huTextA)}, ${JSON.stringify(huA)});
+          await loadTextInto('right', ${JSON.stringify(huTextB)}, ${JSON.stringify(huB)});
+          return true;
+        })()
+      `);
+      await huSleep(1200);   // дебаунс + пересчёт диффа
+
+      // (а) тумблер ВЫКЛ (дефолт): все строки отрисованы, маркеров нет
+      const huOff = JSON.parse(await huSnap());
+
+      // (б) тумблер ВКЛ: длинный прогон свёрнут (маркер с N=30 и ключом 11),
+      // короткий прогон (3 строки < порога) не тронут
+      await win.webContents.executeJavaScript(`document.getElementById('opt-hide-unchanged').click(); true;`);
+      await huSleep(900);
+      const huOn = JSON.parse(await huSnap());
+      const huSaved = await win.webContents.executeJavaScript(`(() => { try { return localStorage.getItem('diffdesk.hideUnchanged') || ''; } catch { return ''; } })()`);
+
+      // (г) счётчик отличий и ▲▼-навигация при свёрнутых секциях
+      await win.webContents.executeJavaScript(`document.getElementById('btn-next').click(); true;`);
+      await huSleep(400);
+      const huNav1 = JSON.parse(await huSnap());
+      await win.webContents.executeJavaScript(`document.getElementById('btn-prev').click(); true;`);
+      await huSleep(400);
+      const huNav2 = JSON.parse(await huSnap());
+
+      // (в) клик по маркеру — прогон развернулся, маркер исчез
+      const huClick = await win.webContents.executeJavaScript(`(() => { const m = document.querySelector('#left-view .collapse-marker'); if (m) m.click(); return !!m; })()`);
+      await huSleep(400);
+      const huExp = JSON.parse(await huSnap());
+
+      // выкл/вкл тумблера: expanded сбрасывается, прогон снова сворачивается
+      await win.webContents.executeJavaScript(`document.getElementById('opt-hide-unchanged').click(); true;`);
+      await huSleep(800);
+      await win.webContents.executeJavaScript(`document.getElementById('opt-hide-unchanged').click(); true;`);
+      await huSleep(900);
+      const huRe = JSON.parse(await huSnap());
+
+      // (д) единый вид: маркеры присутствуют, навигация работает
+      await win.webContents.executeJavaScript(`document.getElementById('layout-unified').click(); true;`);
+      await huSleep(900);
+      const huUn = JSON.parse(await huSnap());
+      await win.webContents.executeJavaScript(`document.getElementById('btn-next').click(); true;`);
+      await huSleep(400);
+      const huUnNav = JSON.parse(await huSnap());
+
+      const huImg = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-hideunchanged-shot.png'), huImg.toPNG());
+
+      // Восстановить дефолты для следующих сценариев: раскладка split, тумблер ВЫКЛ,
+      // пути сессии обнулены (иначе следующий запуск попытался бы восстановить
+      // удалённые временные файлы), временные файлы удалены
+      await win.webContents.executeJavaScript(`document.getElementById('layout-split').click(); true;`);
+      await huSleep(600);
+      await win.webContents.executeJavaScript(`document.getElementById('opt-hide-unchanged').click(); true;`);
+      await huSleep(600);
+      await win.webContents.executeJavaScript(`(() => { state.files.left = null; state.files.right = null; saveSession(); return true; })()`);
+      await huSleep(700);   // debounce saveSession (400 мс) — иначе quit опередит запись
+      await fs.rm(huDir, { recursive: true, force: true });
+
+      const ok = huClick === true
+        && huOff.leftLines === 51 && huOff.rightLines === 51 && huOff.markersL === 0 && huOff.markersR === 0
+        && huOff.eqLeft === 33 && huOff.eqRight === 33 && huOff.counter === '0/3'
+        && huOn.leftLines === 22 && huOn.rightLines === 22 && huOn.markersL === 1 && huOn.markersR === 1
+        && huOn.eqLeft === 3 && huOn.eqRight === 3 && huOn.keyMatch && huOn.markerKey === '11'
+        && /30/.test(huOn.markerText) && /одинаковых строк/.test(huOn.markerText)
+        && huOn.counter === '0/3' && huSaved === 'on'
+        && huNav1.counter === '1/3' && huNav1.currentCount >= 2
+        && huNav2.counter === '3/3' && huNav2.currentCount >= 2
+        && huExp.markersL === 0 && huExp.leftLines === 51 && huExp.eqLeft === 33
+        && huRe.markersL === 1 && huRe.leftLines === 22
+        && huUn.unifiedLines === 38 && huUn.unifiedMarkers === 1 && /30/.test(huUn.unifiedMarkerText)
+        && huUnNav.counter === '1/3' && huUnNav.currentCount >= 1;
+      console.log('HIDEUNCHANGED ' + JSON.stringify({ off: huOff, on: huOn, nav1: huNav1, nav2: huNav2, exp: huExp, re: huRe, un: huUn, unNav: huUnNav, saved: huSaved, click: huClick }));
+      console.log('HIDEUNCHANGED PASS: ' + ok);
+      console.log('HIDEUNCHANGED_SHOT_SAVED');
+      app.quit();
+      return;
+    }
     const img = await win.webContents.capturePage();
     await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-shot.png'), img.toPNG());
     console.log('SHOT_SAVED');

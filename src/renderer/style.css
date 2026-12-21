@@ -396,6 +396,25 @@ main { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .diffview .em-ins { background: var(--em-ins-bg); }
 .diffview .em-mod { background: var(--em-mod-bg); }
 .diffview .em-mv  { background: var(--em-mv-bg); }
+/* ---------- свёрнутый прогон одинаковых строк (тумблер «скрывать одинаковые
+   участки», renderer.js collapseRows): субтильная полоса-маркер вместо N строк;
+   клик — развернуть прогон. Контраст текста: --placeholder на --panel2 даёт
+   5.48:1 (тёмная тема) и 5.38:1 (светлая) — та же пара, что у placeholder поля
+   поиска, ≥4.5:1 в обеих темах; hover — мягкий accent-оттенок с текстом --fg
+   (высокий контраст на подмешанном к --panel2 фоне). */
+.diffview .line.collapse-marker {
+  text-align: center;
+  background: var(--panel2);
+  color: var(--placeholder);
+  border-top: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  cursor: pointer;
+  user-select: none;
+}
+.diffview .line.collapse-marker:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel2));
+  color: var(--fg);
+}
 
 /* стрелки применения ⇐/⇒ В РЕЖИМЕ ПРАВКИ: слой отметок лежит ПОД textarea
    (z-index 1), поэтому кнопке нужен z-index выше + pointer-events:auto —
