@@ -9,6 +9,8 @@ const $ = (id) => document.getElementById(id);
 const L = { input: $('left-input'),  view: $('left-view'),  gutter: $('left-gutter'),  path: $('left-path') };
 const Rt = { input: $('right-input'), view: $('right-view'), gutter: $('right-gutter'), path: $('right-path') };
 const sideEls = { left: L, right: Rt };
+// единый вид: один поток строк вместо двух панелей (renderUnified)
+const U = { view: $('unified-view'), gutter: $('unified-gutter') };
 
 // Заголовок панели обрезает длинный путь эллипсисом (.file-label): полный
 // путь дублируется в title — тултип при наведении показывает его целиком
@@ -31,6 +33,7 @@ const state = {
   ignoreSpace: false,
   ignoreTrailingWhitespace: false,
   wordWrap: true,    // true = перенос длинных строк; false = ползунок (чекбокс «перенос»)
+  layout: 'split',   // 'split' — две панели; 'unified' — единый поток (renderUnified)
 };
 
 // ---------- сборка представления (движок — в engine.js) ----------
@@ -48,7 +51,9 @@ function computeView() {
 
 // ---------- рендер ----------
 function render() {
-  renderWith(computeView());
+  const rows = computeView();
+  if (state.layout === 'unified') { renderUnified(rows); return; }
+  renderWith(rows);
 }
 
 function renderWith(rows) {
@@ -116,6 +121,85 @@ function renderWith(rows) {
   if (keepL) syncScroll(keepL);
   else if (keepR) syncScroll(keepR);
   else syncScroll(L.view.scrollTop || Rt.view.scrollTop);
+}
+
+// ---------- единый вид (unified): один поток строк ----------
+// Тот же rows/blocks, что и у раздельного вида (движок не трогаем):
+// совпавшая строка (blockId===null) — ОДНА строка потока с парной
+// нумерацией «старый | новый» и контентом row.l; строки блока расходятся
+// на del-строку (левый номер, тон line-del/line-mv) и ins-строку (правый
+// номер, тон line-ins/line-mv) — удалённые и вставленные в одном столбце,
+// как у diffchecker: изменение = красная строка над зелёной. apply-кнопки
+// и бейдж перемещения — на ПЕРВОЙ строке потока блока (приоритет del-
+// строки; у чистой вставки первая — ins). data-l/data-r — нулевые индексы
+// строк оригинала/изменённого текста для поиска (markSearchUnified).
+// Инвариант как в renderWith: join БЕЗ '\n' — .line display:block, голые
+// переводы рождают фантомные пустые строки и разъезжают скролл.
+function renderUnified(rows) {
+  const keepU = U.view.scrollTop;   // innerHTML сбрасывает scrollTop — сохранить
+  const curBlockId = (state.cur >= 0 && state.blocks[state.cur]) ? state.blocks[state.cur].id : null;
+  const html = [];
+  rows.forEach((row, idx) => {
+    const curCls = row.blockId !== null && row.blockId === curBlockId ? ' current' : '';
+    const bAttr = row.blockId !== null ? ` data-block="${row.blockId}"` : '';
+    const block = row.blockId !== null ? state.blocks[row.blockId] : null;
+    if (row.blockId === null) {
+      // совпавшая строка: парная нумерация (обе ячейки gutter), контент — row.l
+      const attrs = (row.l ? ` data-l="${row.l.n - 1}"` : '') + (row.r ? ` data-r="${row.r.n - 1}"` : '');
+      const content = row.l ? row.l.html : (row.r ? row.r.html : '&nbsp;');
+      html.push(`<span class="line${curCls}"${bAttr}${attrs}>${content}</span>`);
+      return;
+    }
+    const moved = !!(block && (block.movedTo || block.movedFrom));
+    const first = idxFirstRowOfBlock(rows, idx);
+    const head = first ? applyButtonsHtml(row.blockId) + moveBadgeHtml(block) : '';
+    if (row.l) {
+      const tone = moved ? ' line-mv' : ' line-del';
+      html.push(`<span class="line${tone}${curCls}"${bAttr} data-l="${row.l.n - 1}">${row.l.html}${head}</span>`);
+    }
+    if (row.r) {
+      const tone = moved ? ' line-mv' : ' line-ins';
+      // кнопки/бейдж — на первой строке блока; если она парная (del+ins),
+      // они уже на del-строке — на ins-строке не дублируем
+      const tail = (first && !row.l) ? head : '';
+      html.push(`<span class="line${tone}${curCls}"${bAttr} data-r="${row.r.n - 1}">${row.r.html}${tail}</span>`);
+    }
+  });
+  U.view.innerHTML = html.join('');
+  updateUnifiedGutter(rows);
+  updateCounter();
+  renderMinimap();
+  markSearchLines();
+  // вернуть позицию ПОСЛЕ перетирания (браузер клампит к новой длине)
+  U.view.scrollTop = keepU;
+  U.gutter.scrollTop = U.view.scrollTop;
+}
+
+// Нумерация единого потока: парные ячейки «старый | новый» по РЕАЛЬНОЙ
+// высоте строк — та же living-measure логика, что в updateGutterLayout
+// (одиночный forced reflow: все offsetHeight-чтения до записи innerHTML).
+// eq-строка получает оба номера, del-строка — левый, ins-строка — правый;
+// перенесённая строка добавляет пустые ячейки под свои визуальные строки.
+function updateUnifiedGutter(rows) {
+  const lh = parseFloat(getComputedStyle(U.view).lineHeight) || LINE_H;
+  const cells = U.view.children;
+  const g = [];
+  let ci = 0;   // индекс ячейки == индекс строки потока
+  const cell = (oldN, newN) =>
+    '<div class="gut-cell"><span class="u-old">' + (oldN || '') + '</span>' +
+    '<span class="u-new">' + (newN || '') + '</span></div>';
+  const push = (oldN, newN) => {
+    const el = cells[ci++];
+    const n = el ? Math.max(1, Math.round(el.offsetHeight / lh)) : 1;
+    g.push(cell(oldN, newN));
+    for (let k = 1; k < n; k++) g.push('<div class="gut-cell"></div>');
+  };
+  rows.forEach((row) => {
+    if (row.blockId === null) { push(row.l ? row.l.n : '', row.r ? row.r.n : ''); return; }
+    if (row.l) push(row.l.n, '');
+    if (row.r) push('', row.r.n);
+  });
+  U.gutter.innerHTML = g.join('');
 }
 
 // ---------- миникарта изменений ----------
@@ -263,6 +347,12 @@ window.addEventListener('wheel', (e) => {
   const gut = e.target.closest && e.target.closest('.gutter');
   if (gut) {
     e.preventDefault();
+    // колонка номеров единого потока: скроллим сам unified-diffview
+    if (gut === U.gutter) {
+      const dyU = e.deltaY * (e.deltaMode === 1 ? LINE_H : e.deltaMode === 2 ? U.view.clientHeight : 1);
+      U.view.scrollTop += dyU;   // scroll-слушатель U.view синхронизирует gutter
+      return;
+    }
     const els = gut === L.gutter ? L : Rt;
     const wrap = els.input.closest('.edit-wrap');
     const scroller = wrap.classList.contains('diffmode') ? els.view : wrap;
@@ -330,6 +420,8 @@ function updateWordWrap() {
     els.input.style.width = '';
     els.view.style.width = '';
   }
+  // единый поток: тот же горизонтальный режим, что у панелей
+  $('unified-wrap').classList.toggle('hnowrap', !state.wordWrap);
   // перераскладка та же, что на resize: переносы/число визуальных строк изменились
   lastScrollX = 0;
   if (anyEditing()) renderPlain(); else render();
@@ -404,6 +496,11 @@ document.querySelectorAll('.edit-wrap').forEach((wrap) => {
     syncScroll(els.view.scrollTop);
   });
 });
+// единый поток: колонка номеров — ведомая, как у split-панелей (скроллится
+// сам unified-diffview; wrap всегда в diffmode, его scroll-слушатель выше — no-op)
+U.view.addEventListener('scroll', () => {
+  U.gutter.scrollTop = U.view.scrollTop;
+});
 
 // ---------- переключение режимов редактирование/дифф ----------
 function setMode(side, mode /* 'edit' | 'diff' */) {
@@ -456,6 +553,9 @@ async function doRefresh(force) {
   if (!hasText || (anyEditing() && !force)) {
     setMode('left', 'edit'); setMode('right', 'edit');
     renderPlain();
+    // единый поток без текста пуст: правка в unified-виде недоступна
+    // (textarea только в split-панелях) — чистим поток до последнего диффа
+    if (state.layout === 'unified') { U.view.innerHTML = ''; U.gutter.innerHTML = ''; }
     // счётчик отличий должен отражать реальность даже в режиме правки:
     // пересчитываем блоки без отрисовки diff-слоя
     if (hasText && !state._counting) {
@@ -506,6 +606,8 @@ async function doRefresh(force) {
   }
 }
 function applyRows(rows) {
+  // единый поток — всегда diff-слой (textarea в unified нет, правка только в split)
+  if (state.layout === 'unified') { renderUnified(rows); return; }
   setMode('left', 'diff'); setMode('right', 'diff');
   renderWith(rows);
 }
@@ -757,6 +859,9 @@ function swapText() {
 // ---------- навигация по отличиям ----------
 // если сейчас режим редактирования — сначала показать diff (общее для ▲▼ и клика по тику миникарты)
 async function ensureDiffMode() {
+  // в едином виде правки нет вовсе (textarea только в split-панелях):
+  // поток всегда diff-слой, выходить не из чего
+  if (state.layout === 'unified') return;
   if (!$('left-view').closest('.edit-wrap').classList.contains('diffmode')) {
     const el = document.activeElement;
     if (el && (el === L.input || el === Rt.input)) el.blur();
@@ -783,6 +888,12 @@ function highlightCurrent(id) {
   document.querySelectorAll(`.diffview [data-block="${id}"]`).forEach((e) => e.classList.add('current'));
 }
 function scrollToBlock(blk) {
+  if (state.layout === 'unified') {
+    const targetU = U.view.querySelector(`[data-block="${blk.id}"]`);
+    if (!targetU) return;
+    U.view.scrollTop = Math.max(0, targetU.offsetTop - U.view.clientHeight / 2);
+    return;   // scroll-слушатель U.view дотянет колонку номеров
+  }
   const target = Rt.view.querySelector(`[data-block="${blk.id}"]`) || L.view.querySelector(`[data-block="${blk.id}"]`);
   if (!target) return;
   const top = target.offsetTop - Rt.view.clientHeight / 2;
@@ -973,6 +1084,9 @@ function onViewClick(e, side) {
 }
 L.view.addEventListener('click', (e) => onViewClick(e, 'left'));
 Rt.view.addEventListener('click', (e) => onViewClick(e, 'right'));
+// единый поток: кнопки применения и бейджи работают; «клик в пустое место»
+// не ведёт в правку (textarea в unified нет — side=null пропускает фокус-ветку)
+U.view.addEventListener('click', (e) => onViewClick(e, null));
 
 //---------- файлы ----------
 async function loadTextInto(side, text, filePath) {
@@ -1229,6 +1343,45 @@ wrapOpt.addEventListener('change', () => {
   updateWordWrap();
 });
 
+// ---------- раскладка: раздельная (split) / единая (unified) ----------
+// Сегмент-контрол «Раздельный | Единый» в секции «Сравнение». Выбор
+// запоминается в localStorage (diffdesk.layout), как тема и перенос.
+// EDIT-режим остаётся РАЗдельным: в едином потоке textarea нет — правка
+// доступна только в split-раскладке. Клик по контролу снимает фокус с
+// textarea (blur -> дебаунс-пересчёт доводит панель до diff-слоя), так
+// что переключение во время правки корректно завершает ввод.
+const LAYOUT_KEY = 'diffdesk.layout';
+try {
+  const savedLayout = localStorage.getItem(LAYOUT_KEY);
+  if (savedLayout === 'split' || savedLayout === 'unified') state.layout = savedLayout;
+} catch { /* приватный режим */ }
+
+function applyLayout() {
+  const unified = state.layout === 'unified';
+  $('pane-left').hidden = unified;
+  $('pane-right').hidden = unified;
+  $('pane-unified').hidden = !unified;
+  $('layout-split').classList.toggle('on', !unified);
+  $('layout-unified').classList.toggle('on', unified);
+  $('layout-split').setAttribute('aria-pressed', String(!unified));
+  $('layout-unified').setAttribute('aria-pressed', String(unified));
+}
+function setLayout(layout) {
+  if (layout !== 'split' && layout !== 'unified') return;
+  if (layout === state.layout) return;
+  state.layout = layout;
+  try { localStorage.setItem(LAYOUT_KEY, layout); } catch { /* без сохранения */ }
+  applyLayout();
+  refreshDiffView(true);   // перерисовать видимый слой под новую раскладку
+}
+$('layout-split').addEventListener('click', () => setLayout('split'));
+$('layout-unified').addEventListener('click', () => setLayout('unified'));
+applyLayout();
+// файл, брошенный на единый поток, не привязан к стороне: гасим drag&drop
+// (Electron иначе открыл бы файл переходом по file://)
+$('pane-unified').addEventListener('dragover', (e) => e.preventDefault());
+$('pane-unified').addEventListener('drop', (e) => e.preventDefault());
+
 $('left-open').addEventListener('click', () => openFile('left'));
 $('right-open').addEventListener('click', () => openFile('right'));
 $('left-save').addEventListener('click', (e) => saveFile('left', e.ctrlKey));
@@ -1332,6 +1485,9 @@ function refreshSearchState() {
 }
 function markSearchLines() {
   refreshSearchState();
+  // единый поток: отметки по data-l/data-r строк потока (eq-строка несёт
+  // номера обеих сторон — поиск ищет по строкам каждой панели отдельно)
+  if (state.layout === 'unified') { markSearchUnified(); return; }
   // сброс старых отметок в обеих панелях
   for (const els of [L, Rt]) {
     els.view.querySelectorAll('.line.search-hit, .line.search-current').forEach((e) => e.classList.remove('search-hit', 'search-current'));
@@ -1360,6 +1516,28 @@ function markSearchLines() {
     }
   }
 }
+function markSearchUnified() {
+  U.view.querySelectorAll('.line.search-hit, .line.search-current').forEach((e) => {
+    e.classList.remove('search-hit', 'search-current');
+  });
+  if (!searchMatches.length) return;
+  const cur = searchCur >= 0 ? searchMatches[searchCur] : null;
+  const bySide = new Map();
+  for (const mt of searchMatches) {
+    if (!bySide.has(mt.side)) bySide.set(mt.side, new Set());
+    bySide.get(mt.side).add(mt.line);
+  }
+  for (const child of U.view.children) {
+    if (child.dataset.l !== undefined && bySide.has('left') && bySide.get('left').has(+child.dataset.l)) {
+      child.classList.add('search-hit');
+      if (cur && cur.side === 'left' && cur.line === +child.dataset.l) child.classList.add('search-current');
+    }
+    if (child.dataset.r !== undefined && bySide.has('right') && bySide.get('right').has(+child.dataset.r)) {
+      child.classList.add('search-hit');
+      if (cur && cur.side === 'right' && cur.line === +child.dataset.r) child.classList.add('search-current');
+    }
+  }
+}
 function updateSearchCount() {
   const n = searchMatches.length;
   if (searchQ) {
@@ -1375,6 +1553,13 @@ function updateSearchCount() {
   }
 }
 function scrollToLogicalLine(side, line) {
+  if (state.layout === 'unified') {
+    const attr = side === 'left' ? 'data-l' : 'data-r';
+    const el = U.view.querySelector(`.line[${attr}="${line}"]`);
+    if (!el) return;
+    U.view.scrollTop = Math.max(0, el.offsetTop - U.view.clientHeight / 2);
+    return;
+  }
   const els = sideEls[side];
   let li = 0;
   for (const child of els.view.children) {
@@ -1460,8 +1645,8 @@ try {
 function applyFontZoom() {
   const px = (BASE_FONT * fontScale) + 'px';
   L.input.style.fontSize = px; Rt.input.style.fontSize = px;
-  L.view.style.fontSize = px; Rt.view.style.fontSize = px;
-  L.gutter.style.fontSize = px; Rt.gutter.style.fontSize = px;
+  L.view.style.fontSize = px; Rt.view.style.fontSize = px; U.view.style.fontSize = px;
+  L.gutter.style.fontSize = px; Rt.gutter.style.fontSize = px; U.gutter.style.fontSize = px;
   if (mirrorEl) mirrorEl.style.fontSize = px;
 }
 function zoomFont(delta) {
@@ -1624,6 +1809,7 @@ for (const els of [L, Rt]) { els.view.style.width = ''; els.input.style.width = 
 if (!state.wordWrap) {
   L.input.closest('.edit-wrap').classList.add('hnowrap');
   Rt.input.closest('.edit-wrap').classList.add('hnowrap');
+  $('unified-wrap').classList.add('hnowrap');
 }
 updateDirtyIndicators();
 refreshDiffView();

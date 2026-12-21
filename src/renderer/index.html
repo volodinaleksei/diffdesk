@@ -24,6 +24,10 @@
         <option value="line">Строка</option>
         <option value="char">Символ</option>
       </select>
+      <div class="seg" role="group" aria-label="Раскладка сравнения">
+        <button type="button" id="layout-split" class="seg-btn on" aria-pressed="true" title="Раздельный вид: оригинал слева, изменённый текст справа">Раздельный</button>
+        <button type="button" id="layout-unified" class="seg-btn" aria-pressed="false" title="Единый вид: один поток, удалённые и добавленные строки в общей колонке">Единый</button>
+      </div>
       <button id="btn-swapsides" class="sb-btn" title="Поменять панели местами">&#8646; Поменять панели</button>
     </section>
 
@@ -104,6 +108,17 @@
         <pre class="gutter" id="right-gutter"></pre>
         <div class="diffview" id="right-view" tabindex="0"></div>
         <textarea id="right-input" spellcheck="false" placeholder="Вставьте или наберите другой текст..."></textarea>
+      </div>
+    </section>
+
+    <!-- единый вид: один поток строк вместо двух панелей (переключатель
+         «Раздельный | Единый» в секции «Сравнение»). Заголовка панелей нет —
+         минимум: колонка парной нумерации «старый | новый» + diffview.
+         textarea здесь нет: правка остаётся в раздельной раскладке -->
+    <section class="pane" id="pane-unified" hidden>
+      <div class="edit-wrap diffmode" id="unified-wrap">
+        <pre class="gutter" id="unified-gutter"></pre>
+        <div class="diffview" id="unified-view" tabindex="0"></div>
       </div>
     </section>
 

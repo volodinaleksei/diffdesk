@@ -121,6 +121,21 @@ footer { border-bottom: none; border-top: 1px solid var(--border); color: var(--
 .sb-btn { padding: 6px 12px; font-size: 12px; }
 .sb-row { display: flex; align-items: center; gap: 6px; }
 .sb-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* сегмент-контрол раскладки «Раздельный | Единый» (секция «Сравнение»).
+   Активный сегмент — акцентная плашка: в светлой теме белый текст (4.8:1
+   к --accent #2f6fd6), в тёмной — тёмный текст --bg на акценте (5.1:1):
+   белый на тёмном акценте #4d8dfd даёт лишь 3.2:1, поэтому цвет текста
+   активного сегмента привязан к теме. Неактивный — --fg на --panel2
+   (9.5:1 тёмная / 12.6:1 светлая). Оба состояния >= 4.5:1 (WCAG AA) */
+.seg { display: flex; border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden; background: var(--panel2); }
+.seg-btn { flex: 1; border: none; border-radius: 0; padding: 5px 6px;
+  font-size: 12px; background: transparent; color: var(--fg); white-space: nowrap; }
+.seg-btn + .seg-btn { border-left: 1px solid var(--border); }
+.seg-btn:not(.on):hover { background: color-mix(in srgb, var(--accent) 14%, var(--panel2)); }
+.seg-btn.on { background: var(--accent); color: var(--bg); font-weight: 600; }
+:root[data-theme="light"] .seg-btn.on { color: #fff; }
+.seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* switch-переключатели: текст слева, тумблер справа; чекбокс скрыт, но
    остаётся фокусируемым (клик по label переключает, state читается через .checked) */
 .switch { display: flex; align-items: center; justify-content: space-between;
@@ -213,6 +228,20 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
 main { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
 .pane:last-child { border-right: none; }
+/* единый вид: одна панель потока вместо двух (переключается контролом
+   «Раздельный | Единый» в секции «Сравнение»). .pane[hidden] обязателен:
+   display:flex у .pane перебивает UA-стиль атрибута hidden. diffview —
+   flex-ребёнок (не absolute, как в split-панелях): колонка номеров парной
+   ширины не наезжает на текст и не требует фиксированного left;
+   position:relative — offsetParent для .line (scrollToBlock и поиск по
+   строкам считают offsetTop так же, как в split-панелях) */
+.pane[hidden] { display: none; }
+#unified-gutter { min-width: 64px; }
+/* парная нумерация «старый | новый»: две right-колонки в одной ячейке;
+   пустая колонка del/ins-строки держит место — столбцы выравниваются */
+#unified-gutter .gut-cell { display: flex; justify-content: flex-end; gap: 8px; }
+#unified-gutter .u-old, #unified-gutter .u-new { min-width: 3ch; text-align: right; }
+#unified-wrap .diffview { position: relative; inset: auto; flex: 1; min-width: 0; }
 /* миникарта изменений: узкая полоса у правого края области сравнения (как у
    diffchecker). ДВЕ колонки тиков — левая соответствует оригиналу, правая
    изменённому; цвета тиков — из палитры (--*-fg), поэтому смена темы

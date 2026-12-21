@@ -789,6 +789,8 @@ function attach(win) {
       const geo = () => win.webContents.executeJavaScript(`JSON.stringify((() => {
         const out = { inner: innerWidth, wraps: [], x: [] };
         for (const ww of document.querySelectorAll('.edit-wrap')) {
+          const pane = ww.closest('.pane');
+          if (pane && pane.hidden) continue;   // скрытая панель (единый вид) не участвует
           const diff = ww.classList.contains('diffmode');
           const sc = diff ? ww.querySelector('.diffview') : ww;
           const ox = getComputedStyle(sc).overflowX;
@@ -1296,6 +1298,107 @@ function attach(win) {
         + ' click=' + JSON.stringify(afterClick) + ' nav=' + JSON.stringify(afterNext)
         + ' clear=' + JSON.stringify(afterClear) + ')');
       console.log('MINIMAP_SHOT_SAVED');
+      app.quit();
+      return;
+    }
+    if (process.env.DIFFDESK_UNIFIED) {
+      // Единый вид: переключатель «Раздельный | Единый» в секции «Сравнение».
+      // Демо с заведомо известным числом отличий (5 строк против 6, сверено
+      // с живым движком): eq(one); блок 0 = two -> two CHANGED (del+ins-пара);
+      // eq(three), eq(four), eq(five); блок 1 = чистая вставка NEW LINE.
+      // Поток единого вида: 7 строк = 4 eq + 1 del + 2 ins; парная
+      // нумерация «старый | новый»: eq — оба номера, del — левый,
+      // ins — правый. Также: навигация gotoBlock (тик миникарты + ▼),
+      // localStorage diffdesk.layout и возврат в раздельный вид.
+      const unDir = path.join(app.getPath('temp'), 'diffdesk-unified');
+      await fs.mkdir(unDir, { recursive: true });
+      const unA = path.join(unDir, 'a.txt');
+      const unB = path.join(unDir, 'b.txt');
+      const unTextA = 'one\ntwo\nthree\nfour\nfive';
+      const unTextB = 'one\ntwo CHANGED\nthree\nfour\nfive\nNEW LINE';
+      await fs.writeFile(unA, unTextA);
+      await fs.writeFile(unB, unTextB);
+      await win.webContents.executeJavaScript(`
+        (async () => {
+          await loadTextInto('left', ${JSON.stringify(unTextA)}, ${JSON.stringify(unA)});
+          await loadTextInto('right', ${JSON.stringify(unTextB)}, ${JSON.stringify(unB)});
+          return true;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 1200));   // дебаунс + пересчёт
+      // включаем единый вид через контрол в сайдбаре
+      await win.webContents.executeJavaScript(`document.getElementById('layout-unified').click(); true;`);
+      await new Promise((r) => setTimeout(r, 700));
+      const unSnap = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify((() => {'
+        + ' const lines = [...document.querySelectorAll("#unified-view .line")];'
+        + ' const cells = [...document.querySelectorAll("#unified-gutter .gut-cell")];'
+        + ' const nums = (c) => c ? { old: (c.querySelector(".u-old") || {}).textContent || "", new: (c.querySelector(".u-new") || {}).textContent || "" } : null;'
+        + ' const delLine = lines.find((l) => l.classList.contains("line-del"));'
+        + ' return {'
+        + '   unifiedShown: !document.getElementById("pane-unified").hidden,'
+        + '   panesHidden: document.getElementById("pane-left").hidden && document.getElementById("pane-right").hidden,'
+        + '   total: lines.length,'
+        + '   eq: lines.filter((l) => !l.hasAttribute("data-block")).length,'
+        + '   del: lines.filter((l) => l.classList.contains("line-del")).length,'
+        + '   ins: lines.filter((l) => l.classList.contains("line-ins")).length,'
+        + '   delText: delLine ? delLine.textContent : "",'
+        + '   pair0: nums(cells[0]), pairDel: nums(cells[1]), pairIns: nums(cells[2]),'
+        + '   savedLayout: localStorage.getItem("diffdesk.layout")'
+        + ' };'
+        + '})())'));
+      // ожидание: 7 строк потока (4 eq + 1 del + 2 ins), парная нумерация
+      // 1|1, 2|-, -|2; выбор раскладки сохранён в localStorage
+      const okFlow = unSnap.unifiedShown && unSnap.panesHidden
+        && unSnap.total === 7 && unSnap.eq === 4 && unSnap.del === 1 && unSnap.ins === 2
+        && unSnap.delText.includes('two')
+        && unSnap.pair0 && unSnap.pair0.old === '1' && unSnap.pair0.new === '1'
+        && unSnap.pairDel && unSnap.pairDel.old === '2' && unSnap.pairDel.new === ''
+        && unSnap.pairIns && unSnap.pairIns.old === '' && unSnap.pairIns.new === '2'
+        && unSnap.savedLayout === 'unified';
+      // (в) навигация gotoBlock: тик миникарты блока 1 (правая колонка) ->
+      // state.cur=1, счётчик 2/2, current-подсветка в едином потоке
+      await win.webContents.executeJavaScript(`
+        (() => {
+          const t = document.querySelector('#mm-right .mm-tick[data-block="1"]');
+          if (t) t.click();
+          return !!t;
+        })()
+      `);
+      await new Promise((r) => setTimeout(r, 500));
+      const unTick = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({'
+        + ' cur: state.cur,'
+        + ' counter: document.getElementById("diff-counter").textContent,'
+        + ' current: document.querySelectorAll("#unified-view .current").length'
+        + ' })'));
+      // ▼ «следующее» -> блок 0, счётчик 1/2
+      await win.webContents.executeJavaScript(`document.getElementById('btn-next').click(); true;`);
+      await new Promise((r) => setTimeout(r, 500));
+      const unNext = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({ cur: state.cur, counter: document.getElementById("diff-counter").textContent })'));
+      const okNav = unTick.cur === 1 && unTick.counter === '2/2' && unTick.current >= 1
+        && unNext.cur === 0 && unNext.counter === '1/2';
+      // скриншот единого вида — ДО возврата в split
+      const imgUn = await win.webContents.capturePage();
+      await fs.writeFile(path.join(app.getPath('temp'), 'diffdesk-unified-shot.png'), imgUn.toPNG());
+      console.log('UNIFIED_SHOT_SAVED');
+      // (г) возврат в раздельный вид: две панели снова видны, split перерисован
+      await win.webContents.executeJavaScript(`document.getElementById('layout-split').click(); true;`);
+      await new Promise((r) => setTimeout(r, 700));
+      const unBack = JSON.parse(await win.webContents.executeJavaScript(
+        'JSON.stringify({'
+        + ' unifiedHidden: document.getElementById("pane-unified").hidden,'
+        + ' panesShown: !document.getElementById("pane-left").hidden && !document.getElementById("pane-right").hidden,'
+        + ' splitLines: document.querySelectorAll("#left-view .line").length,'
+        + ' counter: document.getElementById("diff-counter").textContent'
+        + ' })'));
+      const okBack = unBack.unifiedHidden === true && unBack.panesShown === true
+        && unBack.splitLines > 0 && unBack.counter === '1/2';
+      const ok = okFlow && okNav && okBack;
+      console.log('UNIFIED PASS:', ok, ok ? '' : '(flow=' + JSON.stringify(unSnap)
+        + ' nav=' + JSON.stringify(unTick) + '/' + JSON.stringify(unNext)
+        + ' back=' + JSON.stringify(unBack) + ')');
       app.quit();
       return;
     }
